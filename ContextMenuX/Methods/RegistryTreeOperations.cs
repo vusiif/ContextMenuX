@@ -1,0 +1,479 @@
+using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Cryptography;
+using System.Text.Json;
+
+namespace ContextMenuX.Methods
+{
+    /// <summary>Data snapshots and guarded tree operations. This is not an OS registry transaction.</summary>
+    public partial class RegistryTreeOperations
+    {
+        private static readonly object Gate = new object();
+        private static readonly JsonSerializerOptions JsonOptions = new JsonSerializerOptions { WriteIndented = true };
+        public string BackupDirectory { get; }
+        public RegistryView View { get; }
+
+        public RegistryTreeOperations(string backupDirectory, RegistryView view = RegistryView.Default)
+        {
+            BackupDirectory = Path.GetFullPath(backupDirectory);
+            View = view == RegistryView.Default
+                ? (Environment.Is64BitProcess ? RegistryView.Registry64 : RegistryView.Registry32) : view;
+            if(View != RegistryView.Registry32 && View != RegistryView.Registry64) throw new ArgumentOutOfRangeException(nameof(view));
+        }
+
+        public string Copy(string source, string destination) => Transfer(source, destination, false);
+        public string Move(string source, string destination) => Transfer(source, destination, true);
+        public string TransferIntoEmptyDestination(string source, string destination, bool move) => Transfer(source, destination, move, true);
+
+        /// <summary>Reads and verifies a snapshot without opening or modifying the registry.</summary>
+        public static RegistryBackupInfo InspectBackup(string file)
+        {
+            file = Path.GetFullPath(file);
+            Backup backup = ReadBackup(file);
+            string state = "Unknown";
+            string error = null;
+            if(File.Exists(file + ".state.json"))
+            {
+                try
+                {
+                    using(var document = JsonDocument.Parse(File.ReadAllBytes(file + ".state.json")))
+                    {
+                        if(document.RootElement.TryGetProperty("State", out var value))
+                        {
+                            string candidate = value.GetString();
+                            if(new[] { "Prepared", "DestinationVerified", "Completed", "Failed" }.Contains(candidate)) state = candidate;
+                        }
+                        if(document.RootElement.TryGetProperty("Error", out var issue) && issue.ValueKind == JsonValueKind.String)
+                            error = issue.GetString();
+                    }
+                }
+                catch(Exception exception) when(exception is IOException || exception is JsonException || exception is InvalidOperationException || exception is UnauthorizedAccessException)
+                { error = "状态文件无法读取：" + exception.Message; }
+            }
+            return new RegistryBackupInfo(file, backup.CreatedUtc, backup.Operation, backup.Source,
+                backup.Destination, backup.View, state, error, backup.SnapshotKind, backup.ValueName, backup.Tree.Values.Count > 0);
+        }
+
+        private string Transfer(string source, string destination, bool move, bool allowExistingEmpty = false)
+        {
+            lock(Gate)
+            {
+                source = Normalize(source);
+                destination = Normalize(destination);
+                if(move && source.Equals(destination, StringComparison.OrdinalIgnoreCase))
+                {
+                    using(var same = Open(source))
+                        if(same == null) throw new IOException("源注册表项不存在。");
+                    return null;
+                }
+                RejectOverlap(source, destination);
+                string physicalSource = ResolveSource(source);
+                string physicalDestination = destination;
+                if(Parse(destination).Hive == RegistryHive.ClassesRoot)
+                {
+                    if(Exists(destination))
+                    {
+                        if(!allowExistingEmpty) throw new IOException("目标注册表项已存在，未覆盖。");
+                        physicalDestination = ResolveSource(destination);
+                    }
+                    else physicalDestination = (Parse(physicalSource).Hive == RegistryHive.CurrentUser
+                            ? @"HKEY_CURRENT_USER\Software\Classes\" : @"HKEY_LOCAL_MACHINE\Software\Classes\")
+                            + Parse(destination).SubPath;
+                }
+                RejectOverlap(physicalSource, physicalDestination);
+                bool destinationExisted = Exists(physicalDestination);
+                if(destinationExisted)
+                {
+                    if(!allowExistingEmpty) throw new IOException("目标注册表项已存在，未覆盖。");
+                    using(var existing = Open(physicalDestination))
+                        if(existing.ValueCount != 0 || existing.SubKeyCount != 0) throw new IOException("目标不是空注册表项，未覆盖。");
+                }
+                Tree tree = Capture(physicalSource);
+                Backup backup = new Backup { Operation = move ? "Move" : "Copy", Source = physicalSource,
+                    Destination = physicalDestination, LogicalDestination = destination, DestinationExistedEmpty = destinationExisted,
+                    LogicalSource = source, View = View, Tree = tree };
+                string file = SaveBackup(backup);
+                try
+                {
+                    using(var target = destinationExisted ? Open(physicalDestination, true) : CreateNew(physicalDestination))
+                    {
+                        if(target == null || target.ValueCount != 0 || target.SubKeyCount != 0) throw new IOException("目标状态已变化，未写入。");
+                        WriteTree(target, tree);
+                    }
+                    if(!SameData(tree, Capture(physicalDestination))) throw new IOException("目标数据校验失败。");
+                    SaveState(file, "DestinationVerified", null);
+                    if(move)
+                    {
+                        if(!SameSnapshot(tree, Capture(physicalSource)))
+                            throw new IOException("源数据或权限在备份后发生变化，未继续删除源项。");
+                        DeleteCore(physicalSource);
+                        if(Exists(physicalSource)) throw new IOException("源项删除后的校验失败。");
+                    }
+                    SaveState(file, "Completed", null);
+                    return file;
+                }
+                catch(Exception exception)
+                {
+                    throw Failure(file, exception);
+                }
+            }
+        }
+
+        public string Delete(string path, bool throwOnMissing = false)
+        {
+            lock(Gate)
+            {
+                path = Normalize(path);
+                if(!Exists(path))
+                {
+                    if(throwOnMissing) throw new IOException("注册表项不存在。");
+                    return null;
+                }
+                string physical = ResolveSource(path);
+                Tree tree = Capture(physical);
+                string file = SaveBackup(new Backup { Operation = "Delete", Source = physical,
+                    LogicalSource = path, View = View, Tree = tree });
+                try
+                {
+                    if(!SameSnapshot(tree, Capture(physical))) throw new IOException("源数据或权限已变化，未删除。");
+                    DeleteCore(physical);
+                    if(Exists(physical)) throw new IOException("删除后的校验失败。");
+                    SaveState(file, "Completed", null);
+                    return file;
+                }
+                catch(Exception exception) { throw Failure(file, exception); }
+            }
+        }
+
+        /// <summary>Restores data to an absent physical path; recorded ACLs are not applied.</summary>
+        public string RestoreData(string backupFile, string destination)
+        {
+            lock(Gate)
+            {
+                Backup backup = ReadBackup(backupFile);
+                if(backup.SnapshotKind != "Tree") throw new InvalidOperationException("单值快照请使用单值恢复入口，不能作为整棵树恢复。");
+                if(backup.View != View) throw new InvalidOperationException("备份与当前注册表视图不一致。");
+                destination = Normalize(destination);
+                if(Parse(destination).Hive == RegistryHive.ClassesRoot)
+                    throw new InvalidOperationException("恢复需要明确指定 HKCU 或 HKLM 等物理来源，不能使用 HKCR 合并视图。");
+                if(Exists(destination)) throw new IOException("恢复目标已存在，未覆盖。");
+                string file = SaveBackup(new Backup { Operation = "RestoreData", Source = backup.Source,
+                    Destination = destination, View = View, Tree = backup.Tree });
+                try
+                {
+                    using(var target = CreateNew(destination)) WriteTree(target, backup.Tree);
+                    if(!SameData(backup.Tree, Capture(destination))) throw new IOException("恢复数据校验失败。");
+                    SaveState(file, "Completed", null);
+                    return file;
+                }
+                catch(Exception exception) { throw Failure(file, exception); }
+            }
+        }
+
+        private RegistryOperationException Failure(string file, Exception exception)
+        {
+            string stateError = null;
+            try { SaveState(file, "Failed", exception.Message); }
+            catch(Exception stateException) { stateError = stateException.Message; }
+            return new RegistryOperationException("注册表操作未完成。源或目标可能保留部分数据，请勿直接重试覆盖。\r\n数据备份："
+                + file + (stateError == null ? "" : "\r\n状态记录失败：" + stateError)
+                + "\r\n原因：" + exception.Message, file, exception);
+        }
+
+        private string SaveBackup(Backup backup)
+        {
+            Directory.CreateDirectory(BackupDirectory);
+            string file = Path.Combine(BackupDirectory, DateTime.UtcNow.ToString("yyyyMMddTHHmmssfff")
+                + "-" + Guid.NewGuid().ToString("N") + ".registry.json");
+            byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(backup, JsonOptions);
+            Backup roundTrip = JsonSerializer.Deserialize<Backup>(bytes);
+            if(roundTrip == null || !SameSnapshot(backup.Tree, roundTrip.Tree)
+                || backup.Source != roundTrip.Source || backup.Destination != roundTrip.Destination
+                || backup.LogicalSource != roundTrip.LogicalSource || backup.LogicalDestination != roundTrip.LogicalDestination)
+                throw new InvalidDataException("快照无法无损编码，未执行注册表修改。");
+            ValidateBackup(roundTrip);
+            if(backup.ValueName != roundTrip.ValueName || !SameRegistryValue(backup.AfterValue, roundTrip.AfterValue))
+                throw new InvalidDataException("单值快照无法无损编码，未执行注册表修改。");
+            using(var stream = new FileStream(file, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
+            {
+                stream.Write(bytes);
+                stream.Flush(true);
+            }
+            if(!bytes.SequenceEqual(File.ReadAllBytes(file))) throw new IOException("备份写入校验失败，未执行注册表修改。");
+            using(var stream = new FileStream(file + ".sha256", FileMode.CreateNew, FileAccess.Write, FileShare.Read))
+            {
+                byte[] hash = System.Text.Encoding.ASCII.GetBytes(Convert.ToHexString(SHA256.HashData(bytes)));
+                stream.Write(hash);
+                stream.Flush(true);
+            }
+            _ = ReadBackup(file);
+            SaveState(file, "Prepared", null);
+            return file;
+        }
+
+        private static Backup ReadBackup(string file)
+        {
+            byte[] bytes = File.ReadAllBytes(file);
+            if(!string.Equals(File.ReadAllText(file + ".sha256").Trim(), Convert.ToHexString(SHA256.HashData(bytes)), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("备份校验值不一致，未执行恢复。");
+            Backup backup = JsonSerializer.Deserialize<Backup>(bytes);
+            ValidateBackup(backup);
+            return backup;
+        }
+
+        private static void SaveState(string file, string state, string error)
+        {
+            string temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                using(var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
+                {
+                    byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new { State = state, Error = error, UpdatedUtc = DateTime.UtcNow });
+                    stream.Write(bytes);
+                    stream.Flush(true);
+                }
+                File.Move(temp, file + ".state.json", true);
+            }
+            finally { if(File.Exists(temp)) File.Delete(temp); }
+        }
+
+        private Tree Capture(string path)
+        {
+            using(var key = Open(path))
+            {
+                if(key == null) throw new IOException("源注册表项不存在：" + path);
+                return CaptureKey(key);
+            }
+        }
+
+        private static Tree CaptureKey(RegistryKey key, int depth = 0)
+        {
+            if(depth > 128) throw new InvalidDataException("注册表树过深，未执行修改。");
+            var tree = new Tree { SecurityDescriptor = key.GetAccessControl(AccessControlSections.Owner
+                | AccessControlSections.Group | AccessControlSections.Access).GetSecurityDescriptorSddlForm(
+                    AccessControlSections.Owner | AccessControlSections.Group | AccessControlSections.Access) };
+            foreach(string name in key.GetValueNames().OrderBy(n => n, StringComparer.Ordinal))
+            {
+                RegistryValueKind kind = key.GetValueKind(name);
+                object data = key.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+                if(data == null) throw new IOException("注册表值在读取期间消失。");
+                var value = new Value { Name = name, Kind = kind, Data = JsonSerializer.SerializeToElement(data, data.GetType()) };
+                if(!SameValue(data, Decode(value))) throw new InvalidDataException("注册表值无法无损编码到快照，未执行修改。");
+                tree.Values.Add(value);
+            }
+            foreach(string name in key.GetSubKeyNames().OrderBy(n => n, StringComparer.Ordinal))
+                using(var child = key.OpenSubKey(name))
+                {
+                    if(child == null) throw new IOException("注册表子项在读取期间消失。");
+                    tree.Children.Add(name, CaptureKey(child, depth + 1));
+                }
+            return tree;
+        }
+
+        protected virtual void WriteTree(RegistryKey target, Tree tree)
+        {
+            foreach(Value value in tree.Values) target.SetValue(value.Name, Decode(value), value.Kind);
+            foreach(var child in tree.Children)
+                using(var key = target.CreateSubKey(child.Key, true)) WriteTree(key, child.Value);
+        }
+
+        protected virtual void DeleteCore(string path)
+        {
+            var parsed = Parse(path);
+            int split = parsed.SubPath.LastIndexOf('\\');
+            using(var root = RegistryKey.OpenBaseKey(parsed.Hive, View))
+            using(var parent = split < 0 ? null : root.OpenSubKey(parsed.SubPath.Substring(0, split), true))
+            {
+                if(split >= 0 && parent == null) throw new IOException("注册表父项不存在。");
+                (parent ?? root).DeleteSubKeyTree(parsed.SubPath.Substring(split + 1), true);
+            }
+        }
+
+        private static object Decode(Value value) => value.Kind switch
+        {
+            RegistryValueKind.String or RegistryValueKind.ExpandString => value.Data.GetString(),
+            RegistryValueKind.DWord => value.Data.GetInt32(),
+            RegistryValueKind.QWord => value.Data.GetInt64(),
+            RegistryValueKind.Binary or RegistryValueKind.None => value.Data.Deserialize<byte[]>(),
+            RegistryValueKind.MultiString => value.Data.Deserialize<string[]>(),
+            _ => throw new InvalidDataException("不支持的注册表值类型。")
+        };
+
+        private static bool SameValue(object left, object right)
+        {
+            if(left is byte[] bytes && right is byte[] otherBytes) return bytes.SequenceEqual(otherBytes);
+            if(left is string[] strings && right is string[] otherStrings) return strings.SequenceEqual(otherStrings, StringComparer.Ordinal);
+            return Equals(left, right);
+        }
+
+        private static void ValidateTree(Tree tree, int depth = 0)
+        {
+            if(depth > 128 || tree.Values == null || tree.Children == null) throw new InvalidDataException("备份树无效或过深。");
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach(Value value in tree.Values)
+            {
+                if(value == null || value.Name == null || value.Name.Contains('\0') || !names.Add(value.Name) || Decode(value) == null)
+                    throw new InvalidDataException("备份值无效或重复。");
+            }
+            names.Clear();
+            foreach(var child in tree.Children)
+            {
+                if(string.IsNullOrEmpty(child.Key) || child.Key.Contains('\\') || child.Key.Contains('\0') || !names.Add(child.Key) || child.Value == null)
+                    throw new InvalidDataException("备份子项无效或重复。");
+                ValidateTree(child.Value, depth + 1);
+            }
+        }
+
+        private static bool SameData(Tree left, Tree right) =>
+            left.Values.Count == right.Values.Count && left.Children.Count == right.Children.Count
+            && left.Values.Zip(right.Values).All(pair => pair.First.Name == pair.Second.Name
+                && pair.First.Kind == pair.Second.Kind
+                && JsonSerializer.Serialize(Decode(pair.First)) == JsonSerializer.Serialize(Decode(pair.Second)))
+            && left.Children.All(child => right.Children.TryGetValue(child.Key, out Tree other) && SameData(child.Value, other));
+
+        private static bool SameSnapshot(Tree left, Tree right) => SameData(left, right)
+            && left.SecurityDescriptor == right.SecurityDescriptor
+            && left.Children.All(child => SameSnapshot(child.Value, right.Children[child.Key]));
+
+        private string ResolveSource(string path)
+        {
+            var parsed = Parse(path);
+            if(parsed.Hive != RegistryHive.ClassesRoot) return path;
+            string user = @"HKEY_CURRENT_USER\Software\Classes\" + parsed.SubPath;
+            string machine = @"HKEY_LOCAL_MACHINE\Software\Classes\" + parsed.SubPath;
+            bool hasUser = Exists(user), hasMachine = Exists(machine);
+            if(hasUser && hasMachine) throw new InvalidOperationException("HKCR 同时存在用户和机器注册，未修改；请先明确物理来源。");
+            if(!hasUser && !hasMachine) throw new IOException("源注册表项不存在。");
+            return hasUser ? user : machine;
+        }
+
+        private bool Exists(string path) { using(var key = Open(path)) return key != null; }
+        private RegistryKey Open(string path, bool writable = false)
+        {
+            var parsed = Parse(path);
+            using(var root = RegistryKey.OpenBaseKey(parsed.Hive, View)) return root.OpenSubKey(parsed.SubPath, writable);
+        }
+
+        private RegistryKey CreateNew(string path)
+        {
+            var parsed = Parse(path);
+            using(var root = RegistryKey.OpenBaseKey(parsed.Hive, View))
+            {
+                int status = RegCreateKeyEx(root.Handle, parsed.SubPath, 0, null, 0,
+                    (int)(RegistryRights.ReadKey | RegistryRights.WriteKey) | (View == RegistryView.Registry64 ? 0x100 : 0x200),
+                    IntPtr.Zero, out SafeRegistryHandle handle, out int disposition);
+                if(status != 0) { handle?.Dispose(); throw new Win32Exception(status); }
+                if(disposition != 1) { handle.Dispose(); throw new IOException("目标注册表项已存在，未覆盖。"); }
+                return RegistryKey.FromHandle(handle, View);
+            }
+        }
+
+        [DllImport("advapi32.dll", EntryPoint = "RegCreateKeyExW", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        private static extern int RegCreateKeyEx(SafeRegistryHandle key, string subKey, int reserved, string keyClass,
+            int options, int access, IntPtr securityAttributes, out SafeRegistryHandle result, out int disposition);
+
+        private static string Normalize(string path)
+        {
+            var parsed = Parse(path);
+            if(parsed.Hive == RegistryHive.Users || parsed.Hive == RegistryHive.CurrentConfig)
+                throw new NotSupportedException("此类根项的别名和来源尚未验证，当前安全树操作暂不执行 HKU/HKCC 写入。");
+            string name = parsed.Hive switch
+            {
+                RegistryHive.ClassesRoot => "HKEY_CLASSES_ROOT", RegistryHive.CurrentUser => "HKEY_CURRENT_USER",
+                RegistryHive.LocalMachine => "HKEY_LOCAL_MACHINE", RegistryHive.Users => "HKEY_USERS",
+                RegistryHive.CurrentConfig => "HKEY_CURRENT_CONFIG", _ => throw new ArgumentException("不支持的注册表根项。")
+            };
+            return name + "\\" + parsed.SubPath;
+        }
+
+        private static (RegistryHive Hive, string SubPath) Parse(string path)
+        {
+            if(string.IsNullOrEmpty(path) || path.Contains('\0')) throw new ArgumentException("注册表路径无效。");
+            string[] parts = path.TrimEnd('\\').Split('\\');
+            if(parts.Length < 2 || parts.Any(string.IsNullOrEmpty)) throw new ArgumentException("拒绝对注册表根项或无效路径执行操作。");
+            RegistryHive hive = parts[0].ToUpperInvariant() switch
+            {
+                "HKCR" or "HKEY_CLASSES_ROOT" => RegistryHive.ClassesRoot,
+                "HKCU" or "HKEY_CURRENT_USER" => RegistryHive.CurrentUser,
+                "HKLM" or "HKEY_LOCAL_MACHINE" => RegistryHive.LocalMachine,
+                "HKU" or "HKEY_USERS" => RegistryHive.Users,
+                "HKCC" or "HKEY_CURRENT_CONFIG" => RegistryHive.CurrentConfig,
+                _ => throw new ArgumentException("注册表根项无效。")
+            };
+            return (hive, string.Join("\\", parts.Skip(1)));
+        }
+
+        private static void RejectOverlap(string source, string destination)
+        {
+            if(source.Equals(destination, StringComparison.OrdinalIgnoreCase)
+                || source.StartsWith(destination + "\\", StringComparison.OrdinalIgnoreCase)
+                || destination.StartsWith(source + "\\", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("源与目标相同或互为父子项，未执行操作。");
+        }
+
+        public sealed class Backup
+        {
+            public int SchemaVersion { get; set; } = 1;
+            public string SnapshotKind { get; set; } = "Tree";
+            public string ValueName { get; set; }
+            public Value AfterValue { get; set; }
+            public bool KeyExistedBefore { get; set; }
+            public string Operation { get; set; }
+            public string Source { get; set; }
+            public string LogicalSource { get; set; }
+            public string LogicalDestination { get; set; }
+            public string Destination { get; set; }
+            public bool DestinationExistedEmpty { get; set; }
+            public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
+            public RegistryView View { get; set; }
+            public Tree Tree { get; set; }
+        }
+        public sealed class Tree
+        {
+            public string SecurityDescriptor { get; set; }
+            public List<Value> Values { get; set; } = new List<Value>();
+            public Dictionary<string, Tree> Children { get; set; } = new Dictionary<string, Tree>();
+        }
+        public sealed class Value
+        {
+            public string Name { get; set; }
+            public RegistryValueKind Kind { get; set; }
+            public JsonElement Data { get; set; }
+        }
+    }
+
+    public sealed class RegistryBackupInfo
+    {
+        public string FilePath { get; }
+        public DateTime CreatedUtc { get; }
+        public string Operation { get; }
+        public string Source { get; }
+        public string Destination { get; }
+        public RegistryView View { get; }
+        public string State { get; }
+        public string Error { get; }
+        public string SnapshotKind { get; }
+        public string ValueName { get; }
+        public bool HasOriginalValue { get; }
+        internal RegistryBackupInfo(string file, DateTime createdUtc, string operation, string source,
+            string destination, RegistryView view, string state, string error, string snapshotKind, string valueName, bool hasOriginalValue)
+        {
+            FilePath = file; CreatedUtc = createdUtc; Operation = operation; Source = source;
+            Destination = destination; View = view; State = state; Error = error;
+            SnapshotKind = snapshotKind; ValueName = valueName; HasOriginalValue = hasOriginalValue;
+        }
+    }
+
+    public sealed class RegistryOperationException : IOException
+    {
+        public string BackupPath { get; }
+        public RegistryOperationException(string message, string backupPath, Exception inner) : base(message, inner) => BackupPath = backupPath;
+    }
+}

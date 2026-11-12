@@ -23,8 +23,11 @@ namespace ContextMenuX.Controls
             get => filePath;
             set
             {
+                this.ShellLink?.Dispose();
+                this.ShellLink = null;
                 filePath = value;
                 if(IsShortcut) this.ShellLink = new ShellLink(value);
+                ChkVisible.Enabled = TsiDeleteMe.Enabled = TsiChangeIcon.Enabled = !Directory.Exists(value);
                 this.Text = this.ItemText;
                 this.Image = this.ItemImage;
             }
@@ -70,7 +73,7 @@ namespace ContextMenuX.Controls
                 FileAttributes attributes = File.GetAttributes(FilePath);
                 if(value) attributes &= ~FileAttributes.Hidden;
                 else attributes |= FileAttributes.Hidden;
-                File.SetAttributes(FilePath, attributes);
+                GuardedFiles.Run("SendTo.Visibility", new[] { FilePath }, () => File.SetAttributes(FilePath, attributes));
             }
         }
 
@@ -85,7 +88,7 @@ namespace ContextMenuX.Controls
             }
             set
             {
-                DesktopIni.SetLocalizedFileNames(FilePath, value);
+                GuardedFiles.Run("SendTo.Name", new[] { DesktopIni.GetDesktopIniPath(FilePath) }, () => DesktopIni.SetLocalizedFileNames(FilePath, value));
                 this.Text = ResourceString.GetDirectString(value);
                 ExplorerRestarter.Show();
             }
@@ -95,6 +98,7 @@ namespace ContextMenuX.Controls
         {
             get
             {
+                if(Directory.Exists(FilePath)) return ResourceIcon.GetFolderIcon(FilePath);
                 Icon icon = ResourceIcon.GetIcon(IconLocation, out string iconPath, out int iconIndex);
                 IconPath = iconPath; IconIndex = iconIndex;
                 if(icon != null) return icon;
@@ -127,12 +131,12 @@ namespace ContextMenuX.Controls
                     using(RegistryKey root = Registry.ClassesRoot)
                     using(RegistryKey extensionKey = root.OpenSubKey(FileExtension))
                     {
-                        string guidPath = extensionKey.GetValue("")?.ToString();
+                        string guidPath = extensionKey?.GetValue("")?.ToString();
                         if(guidPath != null)
                         {
                             using(RegistryKey guidKey = root.OpenSubKey($@"{guidPath}\DefaultIcon"))
                             {
-                                location = guidKey.GetValue("")?.ToString();
+                                location = guidKey?.GetValue("")?.ToString();
                             }
                         }
                     }
@@ -143,24 +147,22 @@ namespace ContextMenuX.Controls
             {
                 if(IsShortcut)
                 {
-                    ShellLink.IconLocation = new ShellLink.ICONLOCATION
+                    GuardedFiles.Run("SendTo.Icon", new[] { FilePath }, () =>
                     {
-                        IconPath = this.IconPath,
-                        IconIndex = this.IconIndex
-                    };
-                    ShellLink.Save();
+                        ShellLink.IconLocation = new ShellLink.ICONLOCATION { IconPath = this.IconPath, IconIndex = this.IconIndex };
+                        ShellLink.Save();
+                    });
                 }
                 else
                 {
                     using(RegistryKey root = Registry.ClassesRoot)
                     using(RegistryKey extensionKey = root.OpenSubKey(FileExtension))
                     {
-                        string guidPath = extensionKey.GetValue("")?.ToString();
+                        string guidPath = extensionKey?.GetValue("")?.ToString();
                         if(guidPath != null)
                         {
                             string regPath = $@"{root.Name}\{guidPath}\DefaultIcon";
-                            RegTrustedInstaller.TakeRegTreeOwnerShip(regPath);
-                            Registry.SetValue(regPath, "", value);
+                            RegistryEx.SetValue(regPath, "", value);
                             ExplorerRestarter.Show();
                         }
                     }
@@ -217,8 +219,11 @@ namespace ContextMenuX.Controls
 
         public void DeleteMe()
         {
-            File.Delete(this.FilePath);
-            DesktopIni.DeleteLocalizedFileNames(FilePath);
+            GuardedFiles.Run("SendTo.Delete", new[] { FilePath, DesktopIni.GetDesktopIniPath(FilePath) }, () =>
+            {
+                File.Delete(this.FilePath);
+                DesktopIni.DeleteLocalizedFileNames(FilePath);
+            });
             this.ShellLink?.Dispose();
         }
     }

@@ -11,10 +11,7 @@ namespace ContextMenuX.Controls
     {
         public UAWebClient()
         {
-            //此类主要为了解决访问Github的一些问题
-            //请求被中止: 未能创建 SSL/TLS 安全通道; 基础连接已经关闭: 发送时发生错误，一般添加TLS12即可
-            //TLS12------0xc00，TLS11------0x300，TLS------0xc0，SSL------0x30;
-            ServicePointManager.SecurityProtocol = (SecurityProtocolType)(0xc00 | 0x300 | 0xc0 | 0x30);
+            // Let Windows and .NET negotiate the supported TLS protocol.
             //网络传输默认文本编码 UTF-8
             this.Encoding = Encoding.UTF8;
             //远程服务器返回错误: (403) 已禁止

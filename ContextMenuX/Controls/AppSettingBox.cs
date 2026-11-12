@@ -1,5 +1,6 @@
 ﻿using ContextMenuX.Controls;
 using ContextMenuX.Methods;
+using System;
 using System.Drawing;
 using System.IO;
 using System.Linq;
@@ -15,7 +16,7 @@ namespace ContextMenuX.Controls
             this.Font = SystemFonts.MenuFont;
             this.Font = new Font(this.Font.FontFamily, this.Font.Size + 1F);
             mliConfigDir.AddCtrs(new Control[] { cmbConfigDir, btnConfigDir });
-            mliBackup.AddCtrs(new Control[] { chkBackup, btnBackupDir });
+            mliBackup.AddCtrs(new Control[] { chkBackup, btnHistory, btnBackupDir });
             mliUpdate.AddCtrs(new Control[] { cmbUpdate, btnUpdate });
             mliRepo.AddCtr(cmbRepo);
             mliTopMost.AddCtr(chkTopMost);
@@ -31,7 +32,23 @@ namespace ContextMenuX.Controls
             ToolTipBox.SetToolTip(btnUpdate, AppString.Tip.ImmediatelyCheck);
             ToolTipBox.SetToolTip(cmbConfigDir, AppString.Tip.ConfigPath);
             ToolTipBox.SetToolTip(btnConfigDir, AppString.Menu.FileLocation);
-            ToolTipBox.SetToolTip(btnBackupDir, AppString.Menu.FileLocation);
+            ToolTipBox.SetToolTip(btnBackupDir, AppString.Menu.FileLocation + "\r\n右键：操作历史与数据恢复");
+            ToolTipBox.SetToolTip(chkBackup, "此开关控制附加 .reg 导出；已接入保护的树和单值操作始终保留数据快照。");
+            btnBackupDir.ContextMenuStrip = new ContextMenuStrip();
+            btnBackupDir.ContextMenuStrip.Items.Add("操作历史与数据恢复…", null, (sender, e) =>
+            {
+                using(var history = new RegistryHistoryDialog(Path.Combine(AppConfig.BackupDir, "RegistryOperations")))
+                    history.ShowDialog(this);
+            });
+            btnBackupDir.ContextMenuStrip.Items.Add("恢复注册表数据快照到新位置…", null, (sender, e) => RestoreRegistryData());
+            btnBackupDir.ContextMenuStrip.Items.Add("文件与快捷方式历史 / 恢复…", null, (sender, e) =>
+            {
+                using(var history = new FileHistoryDialog(Path.Combine(AppConfig.BackupDir, "FileOperations"))) history.ShowDialog(this);
+            });
+            btnHistory.Click += (sender, e) =>
+            {
+                btnBackupDir.ContextMenuStrip.Show(btnHistory, new Point(0, btnHistory.Height));
+            };
 
             cmbRepo.Items.AddRange(new[] { "Github", "Gitee" });
             cmbConfigDir.Items.AddRange(new[] { AppString.Other.AppDataDir, AppString.Other.AppDir });
@@ -55,7 +72,10 @@ namespace ContextMenuX.Controls
                 this.Cursor = Cursors.Default;
             };
             btnConfigDir.MouseDown += (sender, e) => ExternalProgram.OpenDirectory(AppConfig.ConfigDir);
-            btnBackupDir.MouseDown += (sender, e) => ExternalProgram.OpenDirectory(AppConfig.BackupDir);
+            btnBackupDir.MouseDown += (sender, e) =>
+            {
+                if(e.Button == MouseButtons.Left) ExternalProgram.OpenDirectory(AppConfig.BackupDir);
+            };
             chkBackup.CheckChanged += () => AppConfig.AutoBackup = chkBackup.Checked;
             chkProtect.CheckChanged += () => AppConfig.ProtectOpenItem = chkProtect.Checked;
             chkWinXSortable.CheckChanged += () => AppConfig.WinXSortable = chkWinXSortable.Checked;
@@ -72,6 +92,35 @@ namespace ContextMenuX.Controls
             this.ResumeLayout();
         }
 
+        private void RestoreRegistryData()
+        {
+            try
+            {
+                using(var file = new OpenFileDialog { Title = "选择注册表数据快照", Filter = "Registry snapshot|*.registry.json" })
+                {
+                    string backups = Path.Combine(AppConfig.BackupDir, "RegistryOperations");
+                    if(Directory.Exists(backups)) file.InitialDirectory = backups;
+                    if(file.ShowDialog() != DialogResult.OK) return;
+                    using(var target = new InputDialog
+                    {
+                        Title = "恢复到新的物理注册表位置（不覆盖、不还原权限）",
+                        Text = @"HKCU\Software\ContextMenuX\Recovered\" + DateTime.Now.ToString("yyyyMMdd-HHmmss")
+                    })
+                    {
+                        if(target.ShowDialog() != DialogResult.OK) return;
+                        if(AppMessageBox.Show("将数据恢复到以下新位置，不覆盖已有项，也不自动还原 Owner/DACL。\r\n"
+                            + target.Text + "\r\n是否继续？", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+                        RegistryBackupInfo info = RegistryTreeOperations.InspectBackup(file.FileName);
+                        var operations = new RegistryTreeOperations(backups, info.View);
+                        if(info.SnapshotKind == "Value") operations.RestoreValueToNewKey(file.FileName, target.Text);
+                        else operations.RestoreData(file.FileName, target.Text);
+                        AppMessageBox.Show("数据已恢复到新位置，请核对后再安排菜单恢复：\r\n" + target.Text,
+                            MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    }
+                }
+            }
+            catch(Exception exception) { AppMessageBox.Show("恢复未完成。\r\n" + exception.Message); }
+        }
         readonly MyListItem mliConfigDir = new MyListItem
         {
             Text = AppString.Other.ConfigPath
@@ -90,6 +139,7 @@ namespace ContextMenuX.Controls
             Text = AppString.Other.AutoBackup
         };
         readonly MyCheckBox chkBackup = new MyCheckBox();
+        readonly Button btnHistory = new Button { Text = "操作历史 / 恢复…", AutoSize = true };
         readonly PictureButton btnBackupDir = new PictureButton(AppImage.Open);
 
         readonly MyListItem mliUpdate = new MyListItem

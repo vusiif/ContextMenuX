@@ -54,7 +54,7 @@ namespace ContextMenuX.Controls
             }
             set
             {
-                Registry.SetValue(AppPath, "FriendlyAppName", value);
+                RegistryEx.SetValue(AppPath, "FriendlyAppName", value);
                 this.Text = ResourceString.GetDirectString(value);
             }
         }
@@ -68,7 +68,7 @@ namespace ContextMenuX.Controls
                 {
                     AppMessageBox.Show(AppString.Message.CannotChangePath);
                 }
-                else Registry.SetValue(RegPath, "", value);
+                else RegistryEx.SetValue(RegPath, "", value);
             }
         }
 
@@ -78,7 +78,7 @@ namespace ContextMenuX.Controls
             set
             {
                 if(value) RegistryEx.DeleteValue(AppPath, "NoOpenWith");
-                else Registry.SetValue(AppPath, "NoOpenWith", "");
+                else RegistryEx.SetValue(AppPath, "NoOpenWith", "");
             }
         }
 

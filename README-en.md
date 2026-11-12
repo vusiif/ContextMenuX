@@ -1,5 +1,6 @@
 **[简体中文](README.md)** | **English**
 # ContextMenuX
+The current development target is **10.0.0**. X means both extension and the Roman numeral 10, so the new series uses **10.x** version numbers.
 ![](Logo/Logo.png)
 ------
 > 🖱️ A program to manage the Windows right-click context menu.
@@ -12,10 +13,37 @@
 * Add custom menu items and commands
 
 ## Supported systems and features
-* Windows Vista, 7, 8, 8.1, 10, 11
-* 32 and 64 bit operating systems
+* This development build targets .NET 10 + Windows Forms on Windows x64.
+* Windows 11 is the target platform. Windows 10 support follows the [.NET support matrix](https://learn.microsoft.com/en-us/dotnet/core/install/windows); the legacy Vista/7/8/8.1 and x86 claims do not apply to this build.
 * Support for display scaling, optimal at 150% DPI
 * Localization support
+
+## Build and migration checks
+
+Install the .NET 10 SDK and run from the repository root:
+
+```powershell
+dotnet build ContextMenuX.sln -c Debug
+dotnet build ContextMenuX.sln -c Release
+dotnet run --project tools/MigrationSmoke/MigrationSmoke.csproj -c Release
+dotnet run --project tools/MigrationSmoke/MigrationSmoke.csproj -c Release -- --commands --history
+dotnet run --project tools/MigrationSmoke/MigrationSmoke.csproj -c Release -- --files
+dotnet run --project tools/MigrationSmoke/MigrationSmoke.csproj -c Release -- --directories
+dotnet run --project tools/MigrationSmoke/MigrationSmoke.csproj -c Release -- --navigation
+dotnet publish ContextMenuX/ContextMenuX.csproj -c Release -p:PublishProfile=Portable-win-x64
+```
+
+The publish profile creates a self-contained directory at `artifacts/ContextMenuX-10.0.0-win-x64/`. Distribute the entire directory. The first publish requires NuGet access to restore runtime packs.
+
+The new command editor checks program paths, shows the full template and sample substitutions, and edits shortcut working directories without executing commands. The settings page now includes tree-operation history and data recovery into a new or absent original location. See the [10.x feature progress](docs/features/10_X_FEATURE_PROGRESS.md); the complete 10.0 scope is still in progress. New UI text currently uses Chinese.
+
+Guarded single-value edits also keep snapshots. History can restore an individual value while preserving unrelated data and refusing external changes. See [single-value recovery](docs/security/REGISTRY_VALUE_OPERATIONS.md). Some direct key writes, whole-item creation and file operations still need coverage.
+
+The history menu includes guarded SendTo/WinX files, WinX groups and restore-default directory operations. Matching successful directory records can be restored in place; failed directory operations only allow extraction of original copies. See [file recovery scope](docs/security/FILE_OPERATIONS.md) and [directory recovery scope](docs/security/DIRECTORY_OPERATIONS.md).
+
+Tree copy/move/delete operations now keep checksummed data snapshots and verify results. Right-click the backup-directory icon in settings to restore data into a new location; existing keys are not overwritten and permissions are not restored automatically. See the [write-safety record](docs/security/REGISTRY_TREE_OPERATIONS.md). This build still needs VM write-operation testing; the earlier Tiny10 startup evidence applies to an older migration archive.
+
+The default smoke check validates resources, encoding, base-window creation and output content. `--navigation` also reads real menu registrations and checks 33 MainForm pages, refresh and six registry snapshots. It invokes no menu edits or updates, and file pages use an independent test directory. Implicit ownership changes during scans and automatic WinX renaming during loading have been removed; see the [regression record](docs/migration/READ_ONLY_NAVIGATION.md). Manual startup on Tiny10 build 19044 without global .NET has been confirmed with an actual main-window screenshot; see the [clean-machine record](docs/migration/CLEAN_MACHINE_RESULT.md). Automated startup, stock Windows 11 and full menu actions remain unverified. Upstream executable updates are disabled; dictionary updates remain available.
 
 ## Screenshots
 ![](Screenshot/Screenshot-en.png)

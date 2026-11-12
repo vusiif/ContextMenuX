@@ -125,7 +125,7 @@ namespace ContextMenuX.Controls
                 }
                 foreach(string path in DropEffectPaths)
                 {
-                    Registry.SetValue(path, "DefaultDropEffect", data, RegistryValueKind.DWord);
+                    RegistryEx.SetValue(path, "DefaultDropEffect", data, RegistryValueKind.DWord);
                 }
             }
         }
@@ -158,7 +158,7 @@ namespace ContextMenuX.Controls
             {
                 string path = $@"{RegistryEx.CLASSES_ROOT}\{CurrentExtension}";
                 if(value == null) RegistryEx.DeleteValue(path, "PerceivedType");
-                else Registry.SetValue(path, "PerceivedType", value, RegistryValueKind.String);
+                else RegistryEx.SetValue(path, "PerceivedType", value, RegistryValueKind.String);
             }
         }
 
@@ -282,7 +282,6 @@ namespace ContextMenuX.Controls
         private void LoadItems(string scenePath)
         {
             if(scenePath == null) return;
-            RegTrustedInstaller.TakeRegKeyOwnerShip(scenePath);
             this.LoadShellItems(GetShellPath(scenePath));
             this.LoadShellExItems(GetShellExPath(scenePath));
         }
@@ -292,7 +291,6 @@ namespace ContextMenuX.Controls
             using(RegistryKey shellKey = RegistryEx.GetRegistryKey(shellPath))
             {
                 if(shellKey == null) return;
-                RegTrustedInstaller.TakeRegTreeOwnerShip(shellKey.Name);
                 foreach(string keyName in shellKey.GetSubKeyNames())
                 {
                     this.AddItem(new ShellItem($@"{shellPath}\{keyName}"));
@@ -307,7 +305,6 @@ namespace ContextMenuX.Controls
             {
                 if(shellExKey == null) return;
                 bool isDragDrop = Scene == Scenes.DragDrop;
-                RegTrustedInstaller.TakeRegTreeOwnerShip(shellExKey.Name);
                 Dictionary<string, Guid> dic = ShellExItem.GetPathAndGuids(shellExPath, isDragDrop);
                 FoldGroupItem groupItem = null;
                 if(isDragDrop)
@@ -418,7 +415,8 @@ namespace ContextMenuX.Controls
                         string srcPath = $@"{dlg.ShellPath}\{keyName}";
                         string dstPath = ObjectPath.GetNewPathWithIndex($@"{shellPath}\{keyName}", ObjectPath.PathType.Registry);
 
-                        RegistryEx.CopyTo(srcPath, dstPath);
+                        try { RegistryEx.CopyTo(srcPath, dstPath); }
+                        catch(Exception exception) { AppMessageBox.Show("复制未完成。\r\n" + exception.Message); return; }
                         this.AddItem(new ShellItem(dstPath));
                     }
                 }
@@ -508,7 +506,7 @@ namespace ContextMenuX.Controls
                     {
                         string part = isDragDrop ? ShellExItem.DdhParts[0] : ShellExItem.CmhParts[0];
                         string regPath = $@"{shellExPath}\{part}\{guid:B}";
-                        Registry.SetValue(regPath, "", guid.ToString("B"));
+                        RegistryEx.SetValue(regPath, "", guid.ToString("B"));
                         ShellExItem item = new ShellExItem(guid, regPath);
                         for(int i = 0; i < this.Controls.Count; i++)
                         {

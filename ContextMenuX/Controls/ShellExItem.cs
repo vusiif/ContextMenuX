@@ -91,15 +91,7 @@ namespace ContextMenuX.Controls
             }
             set
             {
-                try
-                {
-                    RegistryEx.MoveTo(RegPath, BackupPath);
-                }
-                catch
-                {
-                    AppMessageBox.Show(AppString.Message.AuthorityProtection);
-                    return;
-                }
+                RegistryEx.MoveTo(RegPath, BackupPath);
                 RegPath = BackupPath;
             }
         }

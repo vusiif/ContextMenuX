@@ -37,7 +37,8 @@ namespace ContextMenuX.Controls.Interfaces
                     dlg.Filter = $"{AppString.Dialog.RegistryFile}|*.reg";
                     if(dlg.ShowDialog() == DialogResult.OK)
                     {
-                        ExternalProgram.ExportRegistry(item.RegPath, dlg.FileName);
+                        try { ExternalProgram.ExportRegistry(item.RegPath, dlg.FileName); }
+                        catch(Exception exception) { AppMessageBox.Show("导出未完成。\r\n" + exception.Message); }
                     }
                     if(Directory.GetFileSystemEntries(dirPath).Length == 0)
                     {

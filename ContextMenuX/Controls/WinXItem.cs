@@ -24,6 +24,7 @@ namespace ContextMenuX.Controls
             get => filePath;
             set
             {
+                this.ShellLink?.Dispose();
                 filePath = value;
                 this.ShellLink = new ShellLink(value);
                 this.Text = this.ItemText;
@@ -42,9 +43,14 @@ namespace ContextMenuX.Controls
             }
             set
             {
-                ShellLink.Description = value;
-                ShellLink.Save();
-                DesktopIni.SetLocalizedFileNames(FilePath, value);
+                GuardedFiles.Run("WinX.Name", new[] { FilePath, DesktopIni.GetDesktopIniPath(FilePath) }, () =>
+                {
+                    ShellLink.Description = value;
+                    ShellLink.Save();
+                    WinXHasher.HashLnk(FilePath);
+                    ShellLink.Load();
+                    DesktopIni.SetLocalizedFileNames(FilePath, value);
+                });
                 this.Text = ResourceString.GetDirectString(value);
                 ExplorerRestarter.Show();
             }
@@ -58,7 +64,7 @@ namespace ContextMenuX.Controls
                 FileAttributes attributes = File.GetAttributes(FilePath);
                 if(value) attributes &= ~FileAttributes.Hidden;
                 else attributes |= FileAttributes.Hidden;
-                File.SetAttributes(FilePath, attributes);
+                GuardedFiles.Run("WinX.Visibility", new[] { FilePath }, () => File.SetAttributes(FilePath, attributes));
                 ExplorerRestarter.Show();
             }
         }
@@ -133,15 +139,14 @@ namespace ContextMenuX.Controls
             TsiDetails.DropDownItems.AddRange(new ToolStripItem[] { TsiSearch,
                 new ToolStripSeparator(), TsiChangeCommand, TsiFileProperties, TsiFileLocation });
 
-            TsiChangeGroup.Click += (sender, e) => ChangeGroup();
-            BtnMoveDown.MouseDown += (sender, e) => MoveItem(false);
-            BtnMoveUp.MouseDown += (sender, e) => MoveItem(true);
+            TsiChangeGroup.Click += (sender, e) => { try { ChangeGroup(); } catch(System.Exception error) { AppMessageBox.Show(error.Message); } };
+            BtnMoveDown.MouseDown += (sender, e) => { try { MoveItem(false); } catch(System.Exception error) { AppMessageBox.Show(error.Message); } };
+            BtnMoveUp.MouseDown += (sender, e) => { try { MoveItem(true); } catch(System.Exception error) { AppMessageBox.Show(error.Message); } };
             TsiChangeCommand.Click += (sender, e) =>
             {
                 if(TsiChangeCommand.ChangeCommand(ShellLink))
                 {
                     Image = this.ItemImage;
-                    WinXHasher.HashLnk(FilePath);
                     ExplorerRestarter.Show();
                 }
             };
@@ -165,9 +170,12 @@ namespace ContextMenuX.Controls
                 string lnkPath = $@"{dirPath}\{num} - {partName}";
                 lnkPath = ObjectPath.GetNewPathWithIndex(lnkPath, ObjectPath.PathType.File);
                 string text = DesktopIni.GetLocalizedFileNames(FilePath);
-                DesktopIni.DeleteLocalizedFileNames(FilePath);
-                if(text != string.Empty) DesktopIni.SetLocalizedFileNames(lnkPath, text);
-                File.Move(FilePath, lnkPath);
+                GuardedFiles.Run("WinX.ChangeGroup", new[] { FilePath, lnkPath, DesktopIni.GetDesktopIniPath(FilePath), DesktopIni.GetDesktopIniPath(lnkPath) }, () =>
+                {
+                    DesktopIni.DeleteLocalizedFileNames(FilePath);
+                    if(text != string.Empty) DesktopIni.SetLocalizedFileNames(lnkPath, text);
+                    File.Move(FilePath, lnkPath);
+                });
                 this.FilePath = lnkPath;
                 WinXList list = (WinXList)this.Parent;
                 list.Controls.Remove(this);
@@ -190,15 +198,13 @@ namespace ContextMenuX.Controls
         {
             WinXList list = (WinXList)this.Parent;
             int index = list.Controls.GetChildIndex(this);
-            if(index == list.Controls.Count - 1) return;
+            if((isUp && index <= 0) || (!isUp && index >= list.Controls.Count - 1)) return;
             index += isUp ? -1 : 1;
             Control ctr = list.Controls[index];
             if(ctr is WinXGroupItem) return;
             WinXItem item = (WinXItem)ctr;
             string name1 = DesktopIni.GetLocalizedFileNames(this.FilePath);
             string name2 = DesktopIni.GetLocalizedFileNames(item.FilePath);
-            DesktopIni.DeleteLocalizedFileNames(this.FilePath);
-            DesktopIni.DeleteLocalizedFileNames(item.FilePath);
             string fileName1 = $@"{item.FileName.Substring(0, 2)}{this.FileName.Substring(2)}";
             string fileName2 = $@"{this.FileName.Substring(0, 2)}{item.FileName.Substring(2)}";
             string dirPath = Path.GetDirectoryName(this.FilePath);
@@ -206,10 +212,15 @@ namespace ContextMenuX.Controls
             string path2 = $@"{dirPath}\{fileName2}";
             path1 = ObjectPath.GetNewPathWithIndex(path1, ObjectPath.PathType.File);
             path2 = ObjectPath.GetNewPathWithIndex(path2, ObjectPath.PathType.File);
-            File.Move(this.FilePath, path1);
-            File.Move(item.FilePath, path2);
-            if(name1 != string.Empty) DesktopIni.SetLocalizedFileNames(path1, name1);
-            if(name1 != string.Empty) DesktopIni.SetLocalizedFileNames(path2, name2);
+            GuardedFiles.Run("WinX.Reorder", new[] { FilePath, item.FilePath, path1, path2, DesktopIni.GetDesktopIniPath(FilePath) }, () =>
+            {
+                DesktopIni.DeleteLocalizedFileNames(this.FilePath);
+                DesktopIni.DeleteLocalizedFileNames(item.FilePath);
+                File.Move(this.FilePath, path1);
+                File.Move(item.FilePath, path2);
+                if(name1 != string.Empty) DesktopIni.SetLocalizedFileNames(path1, name1);
+                if(name2 != string.Empty) DesktopIni.SetLocalizedFileNames(path2, name2);
+            });
             this.FilePath = path1;
             item.FilePath = path2;
             list.SetItemIndex(this, index);
@@ -218,8 +229,11 @@ namespace ContextMenuX.Controls
 
         public void DeleteMe()
         {
-            File.Delete(FilePath);
-            DesktopIni.DeleteLocalizedFileNames(FilePath);
+            GuardedFiles.Run("WinX.Delete", new[] { FilePath, DesktopIni.GetDesktopIniPath(FilePath) }, () =>
+            {
+                File.Delete(FilePath);
+                DesktopIni.DeleteLocalizedFileNames(FilePath);
+            });
             ExplorerRestarter.Show();
             this.ShellLink.Dispose();
         }

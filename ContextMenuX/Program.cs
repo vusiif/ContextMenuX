@@ -4,12 +4,15 @@ using System.Windows.Forms;
 
 namespace ContextMenuX
 {
-    //兼容.Net3.5和.Net4.0，兼容Vista - Win11
+    // .NET 10 Windows Forms entry point.
     static class Program
     {
         [STAThread]
         static void Main()
         {
+            Application.SetHighDpiMode(HighDpiMode.SystemAware);
+            Application.SetDefaultFont(new System.Drawing.Font("Microsoft Sans Serif", 8.25F));
+            System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             if(SingleInstance.IsRunning()) return;

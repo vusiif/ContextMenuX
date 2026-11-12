@@ -39,8 +39,16 @@ namespace ContextMenuX.Controls.Interfaces
             };
             this.Click += (sender, e) =>
             {
-                item.ShellLink.RunAsAdministrator = !this.Checked;
-                item.ShellLink.Save();
+                try
+                {
+                    GuardedFiles.Run("Shortcut.Administrator", new[] { item.ShellLink.ShortcutPath }, () =>
+                    {
+                        item.ShellLink.RunAsAdministrator = !this.Checked;
+                        item.ShellLink.Save();
+                        if(item is WinXItem) { WinXHasher.HashLnk(item.ShellLink.ShortcutPath); item.ShellLink.Load(); }
+                    });
+                }
+                catch(System.Exception exception) { AppMessageBox.Show(exception.Message); return; }
                 if(item is WinXItem) ExplorerRestarter.Show();
             };
         }

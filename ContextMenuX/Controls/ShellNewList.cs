@@ -128,7 +128,7 @@ namespace ContextMenuX.Controls
                 }
             }
             ShellNewLockItem.UnLock();
-            Registry.SetValue(ShellNewPath, "Classes", extensions.ToArray());
+            RegistryEx.SetValue(ShellNewPath, "Classes", extensions.ToArray());
             ShellNewLockItem.Lock();
         }
 
@@ -264,6 +264,7 @@ namespace ContextMenuX.Controls
                 {
                     using(RegistryKey key = RegistryEx.GetRegistryKey(ShellNewPath))
                     {
+                        if(key == null) return false;
                         RegistrySecurity rs = key.GetAccessControl();
                         foreach(RegistryAccessRule rar in rs.GetAccessRules(true, true, typeof(NTAccount)))
                         {

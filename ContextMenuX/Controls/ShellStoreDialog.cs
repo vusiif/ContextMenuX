@@ -161,7 +161,6 @@ namespace ContextMenuX.Controls
                 this.MouseClick += (sender, e) => chkSelected.Checked = !chkSelected.Checked;
                 chkSelected.CheckedChanged += (sender, e) => SelectedChanged?.Invoke();
             }
-            RegTrustedInstaller.TakeRegTreeOwnerShip(regPath);
         }
 
         public bool IsPublic { get; set; }

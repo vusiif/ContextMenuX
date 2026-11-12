@@ -1,5 +1,6 @@
 **简体中文** | **[English](README-en.md)**
 # ContextMenuX
+当前开发目标为 **10.0.0**。X 同时表示扩展与罗马数字 10，新版采用 **10.x** 版本号。
 ![](Logo/Logo.png)
 ------
 > 🖱️ 一个纯粹的Windows右键菜单管理程序
@@ -10,10 +11,37 @@
 * 对上述场景右键菜单自定义添加项目，自定义菜单命令
 
 ## 兼容性能
-* 适用于Win10、8.1、8、7、Vista
-* 适用于 64bit、32bit CPU 操作系统
+* 当前开发版已迁移为 .NET 10 + Windows Forms，构建目标为 Windows x64。
+* 目标平台为 Windows 11；Windows 10 按 [.NET 官方支持矩阵](https://learn.microsoft.com/en-us/dotnet/core/install/windows)区分支持范围，旧版 Vista/7/8/8.1 与 x86 声明不适用于本开发版。
 * 适用于高分屏，最佳显示缩放比为150%
 * 程序支持国际化多语言显示，欢迎为此程序制作语言字典
+
+## 构建与迁移验证
+
+安装 .NET 10 SDK，在仓库根目录执行：
+
+```powershell
+dotnet build ContextMenuX.sln -c Debug
+dotnet build ContextMenuX.sln -c Release
+dotnet run --project tools/MigrationSmoke/MigrationSmoke.csproj -c Release
+dotnet run --project tools/MigrationSmoke/MigrationSmoke.csproj -c Release -- --commands --history
+dotnet run --project tools/MigrationSmoke/MigrationSmoke.csproj -c Release -- --files
+dotnet run --project tools/MigrationSmoke/MigrationSmoke.csproj -c Release -- --directories
+dotnet run --project tools/MigrationSmoke/MigrationSmoke.csproj -c Release -- --navigation
+dotnet publish ContextMenuX/ContextMenuX.csproj -c Release -p:PublishProfile=Portable-win-x64
+```
+
+发布配置生成 `artifacts/ContextMenuX-10.0.0-win-x64/` 自包含目录包，需整体分发。首次发布需要联网从 NuGet 还原运行时包。
+
+新增命令编辑器可校验程序路径、显示完整模板和样本预览，并编辑快捷方式工作目录；不会执行校验命令。设置页“操作历史 / 恢复…”可查看树级快照及状态，并恢复到新的或尚不存在的原位置。详见 [10.x 功能进度](docs/features/10_X_FEATURE_PROGRESS.md)；完整 10.0 尚未完成。
+
+已接入保护的单值编辑也会保存快照；历史窗口可还原单个值，保留其他值，并拒绝覆盖外部变化。详见[单值备份与恢复](docs/security/REGISTRY_VALUE_OPERATIONS.md)。部分底层键写入、整体新建和文件操作仍待覆盖。
+
+“操作历史 / 恢复…”菜单提供文件、目录与快捷方式历史，支持已接入的发送到/WinX 文件修改，以及 WinX 组、两处恢复默认的快照与恢复。目录失败时只提供副本提取，现场仍匹配的成功记录才可原位恢复。详见[文件恢复范围](docs/security/FILE_OPERATIONS.md)和[目录恢复范围](docs/security/DIRECTORY_OPERATIONS.md)。
+
+树级复制/移动/删除现会强制保留带 SHA256 的数据快照并校验结果。“程序设置”中右键备份目录图标，可将快照数据恢复到新位置；不覆盖已有项，不自动还原权限。详见[写入保护与恢复说明](docs/security/REGISTRY_TREE_OPERATIONS.md)。本轮版本仍需虚拟机写入回归，之前 Tiny10 启动证据对应较早的迁移归档。
+
+默认迁移检查覆盖资源解码、编码、基础窗体和旁置文件。`--navigation` 额外读取真实菜单，验证 MainForm 的 33 页导航、刷新和六处注册表快照；测试不执行菜单编辑或在线更新，文件页面使用独立测试目录。扫描路径的隐式权限接管及 WinX 加载自动改名已移除，详见[运行回归记录](docs/migration/READ_ONLY_NAVIGATION.md)。Tiny10 19044 无全局 .NET 环境下的人工启动已通过实际主界面截图确认，见[干净机记录](docs/migration/CLEAN_MACHINE_RESULT.md)；自动化启动、标准 Windows 11 和完整菜单操作仍待验证。旧上游应用在线更新已停用，字典更新仍保留。
 
 ## 运行截图
 ![](Screenshot/Screenshot.png)

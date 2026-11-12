@@ -1,5 +1,6 @@
 ﻿using ContextMenuX.Controls;
 using ContextMenuX.Methods;
+using System;
 using System.Windows.Forms;
 
 namespace ContextMenuX.Controls.Interfaces
@@ -18,7 +19,11 @@ namespace ContextMenuX.Controls.Interfaces
             this.Click += (sender, e) =>
             {
                 string name = ChangeText(item.Text);
-                if(name != null) item.ItemText = name;
+                if(name != null)
+                {
+                    try { item.ItemText = name; }
+                    catch(Exception exception) { AppMessageBox.Show("修改未完成。\r\n" + exception.Message); }
+                }
             };
         }
 

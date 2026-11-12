@@ -30,10 +30,10 @@ namespace ContextMenuX.Controls.Interfaces
                     {
                         Image image = icon?.ToBitmap();
                         if(image == null) return;
-                        item.Image = image;
                         item.IconPath = dlg.IconPath;
                         item.IconIndex = dlg.IconIndex;
-                        item.IconLocation = $"{dlg.IconPath},{dlg.IconIndex}";
+                        try { item.IconLocation = $"{dlg.IconPath},{dlg.IconIndex}"; item.Image = image; }
+                        catch(System.Exception error) { image.Dispose(); AppMessageBox.Show("图标保存未完成，请刷新核对。\r\n" + error.Message); }
                     }
                 }
             };

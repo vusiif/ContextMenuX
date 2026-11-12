@@ -3,6 +3,7 @@ using ContextMenuX.Methods;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Windows.Forms;
 
@@ -24,35 +25,21 @@ namespace ContextMenuX.Controls
 
         private void LoadWinXItems()
         {
+            if(!Directory.Exists(WinXPath)) return;
             string[] dirPaths = Directory.GetDirectories(WinXPath);
             Array.Reverse(dirPaths);
-            bool sorted = false;
             foreach(string dirPath in dirPaths)
             {
                 WinXGroupItem groupItem = new WinXGroupItem(dirPath);
                 this.AddItem(groupItem);
-                string[] lnkPaths;
-                if(AppConfig.WinXSortable)
-                {
-                    lnkPaths = GetSortedPaths(dirPath, out bool flag);
-                    if(flag) sorted = true;
-                }
-                else
-                {
-                    lnkPaths = Directory.GetFiles(dirPath, "*.lnk");
-                    Array.Reverse(lnkPaths);
-                }
+                string[] lnkPaths = GetDisplayPaths(dirPath);
+                bool canSort = AppConfig.WinXSortable && CanSortPaths(lnkPaths);
                 foreach(string path in lnkPaths)
                 {
                     WinXItem winXItem = new WinXItem(path, groupItem);
-                    winXItem.BtnMoveDown.Visible = winXItem.BtnMoveUp.Visible = AppConfig.WinXSortable;
+                    winXItem.BtnMoveDown.Visible = winXItem.BtnMoveUp.Visible = canSort;
                     this.AddItem(winXItem);
                 }
-            }
-            if(sorted)
-            {
-                ExplorerRestarter.Show();
-                AppMessageBox.Show(AppString.Message.WinXSorted);
             }
         }
 
@@ -86,34 +73,43 @@ namespace ContextMenuX.Controls
                         string index = (count + 1).ToString().PadLeft(2, '0');
                         string lnkName = $"{index} - {fileName}.lnk";
                         string lnkPath = $@"{dirPath}\{lnkName}";
-                        using(ShellLink shellLink = new ShellLink(lnkPath))
+                        lnkPath = ObjectPath.GetNewPathWithIndex(lnkPath, ObjectPath.PathType.File);
+                        try
                         {
-                            if(extension == ".lnk")
+                            GuardedFiles.Run("WinX.Create", new[] { lnkPath, DesktopIni.GetDesktopIniPath(lnkPath) }, () =>
                             {
-                                File.Copy(targetPath, lnkPath);
-                                shellLink.Load();
-                            }
-                            else
-                            {
-                                shellLink.TargetPath = targetPath;
-                                shellLink.Arguments = arguments;
-                                shellLink.WorkingDirectory = workDir;
-                            }
-                            shellLink.Description = itemText;
-                            shellLink.Save();
+                                using(ShellLink shellLink = new ShellLink(lnkPath))
+                                {
+                                    if(extension == ".lnk")
+                                    {
+                                        File.Copy(targetPath, lnkPath);
+                                        shellLink.Load();
+                                    }
+                                    else
+                                    {
+                                        shellLink.TargetPath = targetPath;
+                                        shellLink.Arguments = arguments;
+                                        shellLink.WorkingDirectory = workDir;
+                                    }
+                                    shellLink.Description = itemText;
+                                    shellLink.Save();
+                                }
+                                DesktopIni.SetLocalizedFileNames(lnkPath, itemText);
+                                WinXHasher.HashLnk(lnkPath);
+                            });
                         }
-                        DesktopIni.SetLocalizedFileNames(lnkPath, itemText);
+                        catch(Exception error) { AppMessageBox.Show(error.Message); return; }
                         foreach(MyListItem ctr in this.Controls)
                         {
                             if(ctr is WinXGroupItem groupItem && groupItem.Text == dirName)
                             {
                                 WinXItem item = new WinXItem(lnkPath, groupItem) { Visible = !groupItem.IsFold };
-                                item.BtnMoveDown.Visible = item.BtnMoveUp.Visible = AppConfig.WinXSortable;
+                                item.BtnMoveDown.Visible = item.BtnMoveUp.Visible = AppConfig.WinXSortable
+                                    && CanSortPaths(Directory.GetFiles(dirPath, "*.lnk"));
                                 this.InsertItem(item, this.GetItemIndex(groupItem) + 1);
                                 break;
                             }
                         }
-                        WinXHasher.HashLnk(lnkPath);
                         ExplorerRestarter.Show();
                     }
                 }
@@ -123,11 +119,8 @@ namespace ContextMenuX.Controls
         private void CreateNewGroup()
         {
             string dirPath = ObjectPath.GetNewPathWithIndex($@"{WinXPath}\Group", ObjectPath.PathType.Directory, 1);
-            Directory.CreateDirectory(dirPath);
-            string iniPath = $@"{dirPath}\desktop.ini";
-            File.WriteAllText(iniPath, string.Empty, Encoding.Unicode);
-            File.SetAttributes(dirPath, File.GetAttributes(dirPath) | FileAttributes.ReadOnly);
-            File.SetAttributes(iniPath, File.GetAttributes(iniPath) | FileAttributes.Hidden | FileAttributes.System);
+            try { GuardedFiles.History.CreateWinXGroup(WinXPath, dirPath); }
+            catch(Exception error) { AppMessageBox.Show(error.Message); return; }
             this.InsertItem(new WinXGroupItem(dirPath), 1);
         }
 
@@ -140,43 +133,20 @@ namespace ContextMenuX.Controls
             return items.ToArray();
         }
 
-        private static string[] GetSortedPaths(string groupPath, out bool sorted)
+        // Enumeration never normalizes names, edits desktop.ini or saves shortcuts.
+        private static string[] GetDisplayPaths(string groupPath)
         {
-            sorted = false;
-            List<string> sortedPaths = new List<string>();
             string[] paths = Directory.GetFiles(groupPath, "*.lnk");
-            for(int i = paths.Length - 1; i >= 0; i--)
-            {
-                string srcPath = paths[i];
-                string name = Path.GetFileName(srcPath);
-                int index = name.IndexOf(" - ");
-                if(index >= 2 && int.TryParse(name.Substring(0, index), out int num) && num == i + 1)
-                {
-                    sortedPaths.Add(srcPath); continue;
-                }
-                if(index >= 0) name = name.Substring(index + 3);
-                string dstPath = $@"{groupPath}\{(i + 1).ToString().PadLeft(2, '0')} - {name}";
-                dstPath = ObjectPath.GetNewPathWithIndex(dstPath, ObjectPath.PathType.File);
+            Array.Reverse(paths);
+            return paths;
+        }
 
-                string value;
-                using(ShellLink srcLnk = new ShellLink(srcPath))
-                {
-                    value = srcLnk.Description?.Trim();
-                }
-                if(string.IsNullOrEmpty(value)) value = DesktopIni.GetLocalizedFileNames(srcPath);
-                if(string.IsNullOrEmpty(value)) value = Path.GetFileNameWithoutExtension(name);
-                DesktopIni.DeleteLocalizedFileNames(srcPath);
-                DesktopIni.SetLocalizedFileNames(dstPath, value);
-                File.Move(srcPath, dstPath);
-                using(ShellLink dstLnk = new ShellLink(dstPath))
-                {
-                    dstLnk.Description = value;
-                    dstLnk.Save();
-                }
-                sortedPaths.Add(dstPath);
-                sorted = true;
-            }
-            return sortedPaths.ToArray();
+        private static bool CanSortPaths(string[] paths)
+        {
+            string[] names = paths.Select(Path.GetFileNameWithoutExtension).ToArray();
+            return names.All(name => name.Length > 5 && name[0] >= '0' && name[0] <= '9'
+                && name[1] >= '0' && name[1] <= '9' && name.Substring(2, 3) == " - ")
+                && names.Select(name => name.Substring(0, 2)).Distinct().Count() == names.Length;
         }
     }
 }

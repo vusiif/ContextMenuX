@@ -14,7 +14,7 @@ namespace ContextMenuX
         {
             this.TopMost = AppConfig.TopMost;
             this.Size = AppConfig.MainFormSize;
-            this.Text = AppString.General.AppName;
+            this.Text = "ContextMenuX " + typeof(MainForm).Assembly.GetName().Version.ToString(3) + " — " + AppString.General.AppName;
             this.Controls.Add(explorerRestarter);
             ToolBar.AddButtons(ToolBarButtons);
             MainBody.Controls.AddRange(MainControls);

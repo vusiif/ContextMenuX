@@ -2,6 +2,8 @@
 using ContextMenuX.Methods;
 using System;
 using System.IO;
+using System.Diagnostics;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using System.Xml;
 
@@ -17,7 +19,11 @@ namespace ContextMenuX.Methods
             //如果上次检测更新时间加上时间间隔早于或等于今天以前就进行更新操作
             DateTime time = AppConfig.LastCheckUpdateTime.AddDays(day);
             //time = DateTime.Today;//测试用
-            if(time <= DateTime.Today) new Action<bool>(Update).BeginInvoke(false, null, null);
+            if(time <= DateTime.Today) Task.Run(() =>
+            {
+                try { Update(false); }
+                catch(Exception exception) { Trace.WriteLine(exception); }
+            });
         }
 
         /// <summary>更新程序以及程序字典</summary>
@@ -33,68 +39,11 @@ namespace ContextMenuX.Methods
         /// <param name="isManual">是否为手动点击更新</param>
         private static void UpdateApp(bool isManual)
         {
-            using(UAWebClient client = new UAWebClient())
-            {
-                string url = AppConfig.RequestUseGithub ? AppConfig.GithubLatestApi : AppConfig.GiteeLatestApi;
-                XmlDocument doc = client.GetWebJsonToXml(url);
-                if(doc == null)
-                {
-                    if(isManual)
-                    {
-                        if(AppMessageBox.Show(AppString.Message.WebDataReadFailed + "\r\n"
-                            + AppString.Message.OpenWebUrl, MessageBoxButtons.OKCancel) != DialogResult.OK) return;
-                        url = AppConfig.RequestUseGithub ? AppConfig.GithubLatest : AppConfig.GiteeReleases;
-                        ExternalProgram.OpenWebUrl(url);
-                    }
-                    return;
-                }
-                XmlNode root = doc.FirstChild;
-                XmlNode tagNameXN = root.SelectSingleNode("tag_name");
-                Version webVer = new Version(tagNameXN.InnerText);
-                Version appVer = new Version(Application.ProductVersion);
-#if DEBUG
-            appVer = new Version(0, 0, 0, 0);//测试用
-#endif
-                if(appVer >= webVer)
-                {
-                    if(isManual) AppMessageBox.Show(AppString.Message.VersionIsLatest,
-                        MessageBoxButtons.OK, MessageBoxIcon.Information);
-                }
-                else
-                {
-                    XmlNode bodyXN = root.SelectSingleNode("body");
-                    string info = AppString.Message.UpdateInfo.Replace("%v1", appVer.ToString()).Replace("%v2", webVer.ToString());
-                    info += "\r\n\r\n" + MachinedInfo(bodyXN.InnerText);
-                    if(MessageBox.Show(info, AppString.General.AppName, 
-                        MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
-                    {
-                        string netVer = Environment.Version > new Version(4, 0) ? "4.0" : "3.5";
-                        XmlNode assetsXN = root.SelectSingleNode("assets");
-                        foreach(XmlNode itemXN in assetsXN.SelectNodes("item"))
-                        {
-                            XmlNode nameXN = itemXN.SelectSingleNode("name");
-                            if(nameXN != null && nameXN.InnerText.Contains(netVer))
-                            {
-                                XmlNode urlXN = itemXN.SelectSingleNode("browser_download_url");
-                                using(DownloadDialog dlg = new DownloadDialog())
-                                {
-                                    dlg.Url = urlXN?.InnerText;
-                                    dlg.FilePath = $@"{AppConfig.AppDataDir}\{webVer}.exe";
-                                    dlg.Text = AppString.General.AppName;
-                                    if(dlg.ShowDialog() == DialogResult.OK)
-                                    {
-                                        AppMessageBox.Show(AppString.Message.UpdateSucceeded,
-                                            MessageBoxButtons.OK, MessageBoxIcon.Information);
-                                        SingleInstance.Restart(null, dlg.FilePath);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            // Upstream Framework executables cannot update a .NET 10 deployment.
+            if(isManual) AppMessageBox.Show(
+                "ContextMenuX .NET 10 暂不支持应用在线更新，请手动更新程序。",
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
-
         /// <summary>更新程序字典</summary>
         /// <param name="isManual">是否为手动点击更新</param>
         private static void UpdateText(bool isManual)
@@ -109,8 +58,7 @@ namespace ContextMenuX.Methods
                     using(UAWebClient client = new UAWebClient())
                     {
                         string fileUrl = $"{dirUrl}/{Path.GetFileName(filePath)}";
-                        var func = new Func<string, string, bool>(client.WebStringToFile);
-                        bool flag = func.EndInvoke(func.BeginInvoke(filePath, fileUrl, null, null));
+                        bool flag = client.WebStringToFile(filePath, fileUrl);
                         string item = "\r\n ● " + Path.GetFileName(filePath);
                         if(flag) succeeded += item;
                         else failed += item;

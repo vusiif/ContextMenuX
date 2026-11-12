@@ -25,18 +25,9 @@ namespace ContextMenuX.Controls
         public string ItemText { get => txtText.Text; set => txtText.Text = value; }
         public string ItemFilePath { get => txtFilePath.Text; set => txtFilePath.Text = value; }
         public string Arguments { get => txtArguments.Text; set => txtArguments.Text = value; }
-        public string ItemCommand
+        public virtual string ItemCommand
         {
-            get
-            {
-                string filePath = ItemFilePath;
-                string arguments = Arguments;
-                if(arguments.IsNullOrWhiteSpace()) return filePath;
-                if(filePath.IsNullOrWhiteSpace()) return arguments;
-                if(filePath.Contains(" ")) filePath = $"\"{filePath}\"";
-                if(!arguments.Contains("\"")) arguments = $"\"{arguments}\"";
-                return $"{filePath} {arguments}";
-            }
+            get => CommandTemplate.Compose(ItemFilePath, Arguments);
         }
 
         protected readonly Label lblText = new Label

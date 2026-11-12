@@ -1,7 +1,6 @@
 ﻿using ContextMenuX.Controls;
 using ContextMenuX.Methods;
 using System;
-using System.Drawing;
 using System.Windows.Forms;
 
 namespace ContextMenuX.Controls.Interfaces
@@ -15,8 +14,10 @@ namespace ContextMenuX.Controls.Interfaces
 
     sealed class ShortcutCommandMenuItem : ToolStripMenuItem
     {
+        readonly ITsiShortcutCommandItem owner;
         public ShortcutCommandMenuItem(ITsiShortcutCommandItem item) : base(AppString.Menu.ChangeCommand)
         {
+            owner = item;
             item.ContextMenuStrip.Opening += (sender, e) =>
             {
                 this.Visible = !string.IsNullOrEmpty(item.ShellLink?.TargetPath);
@@ -25,115 +26,45 @@ namespace ContextMenuX.Controls.Interfaces
 
         public bool ChangeCommand(ShellLink shellLink)
         {
-            using(CommandDialog dlg = new CommandDialog())
+            using(CommandEditorDialog dlg = new CommandEditorDialog("快捷方式", true))
             {
-                dlg.Command = shellLink.TargetPath;
-                dlg.Arguments = shellLink.Arguments;
+                dlg.Command = CommandTemplate.Compose(shellLink.TargetPath, shellLink.Arguments);
+                dlg.WorkingDirectory = shellLink.WorkingDirectory;
                 if(dlg.ShowDialog() != DialogResult.OK) return false;
-                shellLink.TargetPath = dlg.Command;
-                shellLink.Arguments = dlg.Arguments;
-                shellLink.Save();
-                return true;
-            }
-        }
-
-        sealed class CommandDialog : CommonDialog
-        {
-            public string Command { get; set; }
-            public string Arguments { get; set; }
-
-            public override void Reset() { }
-
-            protected override bool RunDialog(IntPtr hwndOwner)
-            {
-                using(CommandForm frm = new CommandForm())
+                if(!CommandTemplate.TrySplit(dlg.Command, out string program, out string arguments))
                 {
-                    frm.Command = this.Command;
-                    frm.Arguments = this.Arguments;
-                    frm.TopMost = AppConfig.TopMost;
-                    bool flag = frm.ShowDialog() == DialogResult.OK;
-                    if(flag)
+                    AppMessageBox.Show("无法拆分程序路径与参数，请检查程序路径引号。");
+                    return false;
+                }
+                string previousTarget = shellLink.TargetPath;
+                string previousArguments = shellLink.Arguments;
+                string previousDirectory = shellLink.WorkingDirectory;
+                try
+                {
+                    GuardedFiles.Run("Shortcut.Command", new[] { shellLink.ShortcutPath }, () =>
                     {
-                        this.Command = frm.Command;
-                        this.Arguments = frm.Arguments;
+                        shellLink.TargetPath = Environment.ExpandEnvironmentVariables(program);
+                        shellLink.Arguments = arguments;
+                        shellLink.WorkingDirectory = Environment.ExpandEnvironmentVariables(dlg.WorkingDirectory);
+                        shellLink.Save();
+                        if(owner is WinXItem) { WinXHasher.HashLnk(shellLink.ShortcutPath); shellLink.Load(); }
+                    });
+                    return true;
+                }
+                catch(Exception exception)
+                {
+                    try
+                    {
+                        shellLink.TargetPath = previousTarget;
+                        shellLink.Arguments = previousArguments;
+                        shellLink.WorkingDirectory = previousDirectory;
                     }
-                    return flag;
-                }
-            }
-
-            sealed class CommandForm : ResizeLimitedForm
-            {
-                public CommandForm()
-                {
-                    this.AcceptButton = btnOK;
-                    this.CancelButton = btnCancel;
-                    this.VerticalResizable = false;
-                    this.Font = SystemFonts.MessageBoxFont;
-                    this.Text = AppString.Menu.ChangeCommand;
-                    this.SizeGripStyle = SizeGripStyle.Hide;
-                    this.StartPosition = FormStartPosition.CenterParent;
-                    this.MaximizeBox = MinimizeBox = ShowIcon = ShowInTaskbar = false;
-                    InitializeComponents();
-                }
-
-                public string Command
-                {
-                    get => txtCommand.Text;
-                    set => txtCommand.Text = value;
-                }
-
-                public string Arguments
-                {
-                    get => txtArguments.Text;
-                    set => txtArguments.Text = value;
-                }
-
-                readonly Label lblCommand = new Label
-                {
-                    Text = AppString.Dialog.ItemCommand,
-                    AutoSize = true
-                };
-                readonly Label lblArguments = new Label
-                {
-                    Text = AppString.Dialog.CommandArguments,
-                    AutoSize = true
-                };
-                readonly TextBox txtCommand = new TextBox();
-                readonly TextBox txtArguments = new TextBox();
-                readonly Button btnOK = new Button
-                {
-                    DialogResult = DialogResult.OK,
-                    Text = ResourceString.OK,
-                    AutoSize = true
-                };
-                readonly Button btnCancel = new Button
-                {
-                    DialogResult = DialogResult.Cancel,
-                    Text = ResourceString.Cancel,
-                    AutoSize = true
-                };
-
-                private void InitializeComponents()
-                {
-                    this.Controls.AddRange(new Control[] { lblCommand, lblArguments, txtCommand, txtArguments, btnOK, btnCancel });
-                    int a = 20.DpiZoom();
-                    lblArguments.Left = lblCommand.Left = lblCommand.Top = txtCommand.Top = a;
-                    lblArguments.Top = txtArguments.Top = txtCommand.Bottom + a;
-                    btnOK.Top = btnCancel.Top = txtArguments.Bottom + a;
-                    int b = Math.Max(lblCommand.Width, lblArguments.Width) + 3 * a;
-                    this.ClientSize = new Size(250.DpiZoom() + b, btnOK.Bottom + a);
-                    btnOK.Anchor = btnCancel.Anchor = AnchorStyles.Right | AnchorStyles.Top;
-                    btnCancel.Left = this.ClientSize.Width - btnCancel.Width - a;
-                    btnOK.Left = btnCancel.Left - btnOK.Width - a;
-                    this.Resize += (sender, e) =>
-                    {
-                        txtArguments.Width = txtCommand.Width = this.ClientSize.Width - b;
-                        txtArguments.Left = txtCommand.Left = btnCancel.Right - txtCommand.Width;
-                    };
-                    this.OnResize(null);
-                    this.MinimumSize = this.Size;
+                    catch(Exception restoreError) { System.Diagnostics.Trace.WriteLine(restoreError); }
+                    AppMessageBox.Show("快捷方式保存未完成，请刷新后核对文件。\r\n" + exception.Message);
+                    return false;
                 }
             }
         }
+
     }
 }

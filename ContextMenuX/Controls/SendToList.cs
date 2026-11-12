@@ -37,14 +37,21 @@ namespace ContextMenuX.Controls
                     if(dlg.ShowDialog() != DialogResult.OK) return;
                     string lnkPath = $@"{SendToPath}\{ObjectPath.RemoveIllegalChars(dlg.ItemText)}.lnk";
                     lnkPath = ObjectPath.GetNewPathWithIndex(lnkPath, ObjectPath.PathType.File);
-                    using(ShellLink shellLink = new ShellLink(lnkPath))
+                    try
                     {
-                        shellLink.TargetPath = dlg.ItemFilePath;
-                        shellLink.WorkingDirectory = Path.GetDirectoryName(dlg.ItemFilePath);
-                        shellLink.Arguments = dlg.Arguments;
-                        shellLink.Save();
+                        GuardedFiles.Run("SendTo.Create", new[] { lnkPath, DesktopIni.GetDesktopIniPath(lnkPath) }, () =>
+                        {
+                            using(ShellLink shellLink = new ShellLink(lnkPath))
+                            {
+                                shellLink.TargetPath = dlg.ItemFilePath;
+                                shellLink.WorkingDirectory = Path.GetDirectoryName(dlg.ItemFilePath);
+                                shellLink.Arguments = dlg.Arguments;
+                                shellLink.Save();
+                            }
+                            DesktopIni.SetLocalizedFileNames(lnkPath, dlg.ItemText);
+                        });
                     }
-                    DesktopIni.SetLocalizedFileNames(lnkPath, dlg.ItemText);
+                    catch(Exception error) { AppMessageBox.Show(error.Message); return; }
                     this.InsertItem(new SendToItem(lnkPath), 2);
                 }
             };
@@ -70,15 +77,11 @@ namespace ContextMenuX.Controls
             {
                 if(AppMessageBox.Show(AppString.Message.RestoreDefault, MessageBoxButtons.OKCancel) == DialogResult.OK)
                 {
-                    File.SetAttributes(SendToPath, FileAttributes.Normal);
-                    Directory.Delete(SendToPath, true);
-                    Directory.CreateDirectory(SendToPath);
-                    File.SetAttributes(SendToPath, File.GetAttributes(DefaultSendToPath));
-                    foreach(string srcPath in Directory.GetFiles(DefaultSendToPath))
+                    try
                     {
-                        string dstPath = $@"{SendToPath}\{Path.GetFileName(srcPath)}";
-                        File.Copy(srcPath, dstPath);
+                        GuardedFiles.History.ReplaceDirectory(SendToPath, SendToPath, DefaultSendToPath);
                     }
+                    catch(Exception error) { AppMessageBox.Show(error.Message); return; }
                     this.ClearItems();
                     this.LoadItems();
                 }

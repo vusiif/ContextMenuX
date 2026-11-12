@@ -113,6 +113,7 @@ namespace ContextMenuX.Methods
             using(Process process = new Process())
             {
                 process.StartInfo.FileName = dirPath;
+                process.StartInfo.UseShellExecute = true;
                 process.Start();
             }
         }
@@ -180,12 +181,12 @@ namespace ContextMenuX.Methods
         public static void OpenWebUrl(string url)
         {
             if(url == null) return;
-            //替换网址转义符
-            url = url.Replace("%", "%25").Replace("#", "%23").Replace("&", "%26").Replace("+", "%2B");
+            // Pass the original URL to the shell.
+            // Preserve the URL so its query and fragment retain their meaning.
             using(Process process = new Process())
             {
-                //通过explorer来调用默认浏览器打开链接，避免管理员权限影响
-                process.StartInfo = new ProcessStartInfo($"\"{url}\"");
+                // Use the Windows shell to launch the default browser.
+                process.StartInfo = new ProcessStartInfo(url) { UseShellExecute = true };
                 process.Start();
             }
         }
@@ -195,15 +196,46 @@ namespace ContextMenuX.Methods
         /// <param name="filePath">.reg文件保存路径</param>
         public static void ExportRegistry(string regPath, string filePath)
         {
-            using(Process process = new Process())
+            using(var key = RegistryEx.GetRegistryKey(regPath))
+                if(key == null) throw new IOException("注册表项不存在，未生成导出备份。");
+            string output = Path.GetFullPath(filePath);
+            Directory.CreateDirectory(Path.GetDirectoryName(output));
+            string temporary = output + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
             {
-                process.StartInfo.FileName = "regedit.exe";
-                process.StartInfo.Arguments = $"/e \"{filePath}\" \"{regPath}\"";
-                process.Start();
-                process.WaitForExit();
+                using(var process = new Process())
+                {
+                    process.StartInfo = new ProcessStartInfo
+                    {
+                        FileName = Path.Combine(Environment.SystemDirectory, "reg.exe"),
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                        WindowStyle = ProcessWindowStyle.Hidden,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true
+                    };
+                    foreach(string argument in new[] { "export", regPath, temporary, "/y" })
+                        process.StartInfo.ArgumentList.Add(argument);
+                    process.Start();
+                    var standardOutput = process.StandardOutput.ReadToEndAsync();
+                    var standardError = process.StandardError.ReadToEndAsync();
+                    if(!process.WaitForExit(30000))
+                    {
+                        process.Kill(true);
+                        process.WaitForExit();
+                        throw new TimeoutException("注册表导出超时，未继续删除。");
+                    }
+                    string error = standardError.GetAwaiter().GetResult();
+                    _ = standardOutput.GetAwaiter().GetResult();
+                    if(process.ExitCode != 0) throw new IOException("注册表导出失败：" + error.Trim());
+                }
+                using(var reader = new StreamReader(temporary, System.Text.Encoding.Unicode, true))
+                    if(reader.ReadLine() != "Windows Registry Editor Version 5.00")
+                        throw new IOException("注册表导出文件校验失败。");
+                File.Move(temporary, output, true);
             }
+            finally { if(File.Exists(temporary)) File.Delete(temporary); }
         }
-
         /// <summary>打开记事本显示指定文本</summary>
         /// <param name="text">要显示的文本</param>
         public static void OpenNotepadWithText(string text)

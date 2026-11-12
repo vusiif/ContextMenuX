@@ -133,7 +133,7 @@ namespace ContextMenuX.Controls
         /// <summary>刷新选中的项目</summary>
         private void RefreshItem(Panel panel, int index)
         {
-            panel.CreateGraphics().Clear(panel.BackColor);
+            // Refresh repaints the background; drawing before the child HWND is ready fails on modern WinForms.
             panel.Top = index < 0 ? -ItemHeight : (TopSpace + index * ItemHeight);
             panel.Text = index < 0 ? null : ItemNames[index];
             panel.Refresh();

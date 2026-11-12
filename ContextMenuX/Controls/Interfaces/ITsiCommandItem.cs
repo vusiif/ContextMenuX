@@ -1,6 +1,5 @@
 ﻿using ContextMenuX.Controls;
 using ContextMenuX.Methods;
-using System.Drawing;
 using System.Windows.Forms;
 
 namespace ContextMenuX.Controls.Interfaces
@@ -19,25 +18,23 @@ namespace ContextMenuX.Controls.Interfaces
         {
             this.Click += (sender, e) =>
             {
-                string command = ChangeCommand(item.ItemCommand);
-                if(command != null) item.ItemCommand = command;
+                try
+                {
+                    string command = ChangeCommand(item.ItemCommand, (item as ITsiRegPathItem)?.RegPath);
+                    if(command != null) item.ItemCommand = command;
+                }
+                catch(System.Exception exception) { AppMessageBox.Show(exception.Message); }
             };
         }
 
-        private string ChangeCommand(string command)
+        private string ChangeCommand(string command, string context)
         {
-            using(InputDialog dlg = new InputDialog())
+            using(CommandEditorDialog dlg = new CommandEditorDialog(context))
             {
-                dlg.Text = command;
-                dlg.Title = AppString.Menu.ChangeCommand;
-                dlg.Size = new Size(530, 260).DpiZoom();
+                dlg.Command = command;
+                dlg.CommandCanBeEmpty = CommandCanBeEmpty;
                 if(dlg.ShowDialog() != DialogResult.OK) return null;
-                if(!CommandCanBeEmpty && string.IsNullOrEmpty(dlg.Text))
-                {
-                    AppMessageBox.Show(AppString.Message.CommandCannotBeEmpty);
-                    return ChangeCommand(command);
-                }
-                else return dlg.Text;
+                return dlg.Command;
             }
         }
     }

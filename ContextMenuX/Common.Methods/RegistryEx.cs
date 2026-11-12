@@ -18,41 +18,33 @@ namespace ContextMenuX.Methods
         public const string HKCC = "HKCC";
         public const string HKU = "HKU";
 
+        private static RegistryTreeOperations Operations(RegistryView view = RegistryView.Default) =>
+            new RegistryTreeOperations(System.IO.Path.Combine(AppConfig.BackupDir, "RegistryOperations"), view);
+
         public static void CopyTo(this RegistryKey srcKey, RegistryKey dstKey)
         {
-            foreach(string name in srcKey.GetValueNames())
-            {
-                dstKey.SetValue(name, srcKey.GetValue(name), srcKey.GetValueKind(name));
-            }
-            foreach(string name in srcKey.GetSubKeyNames())
-            {
-                using(RegistryKey srcSubKey = srcKey.OpenSubKey(name))
-                using(RegistryKey dstSubKey = dstKey.CreateSubKey(name, true))
-                    srcSubKey.CopyTo(dstSubKey);
-            }
+            CheckMatchingViews(srcKey, dstKey);
+            Operations(srcKey.View).TransferIntoEmptyDestination(srcKey.Name, dstKey.Name, false);
         }
 
-        public static void CopyTo(string srcPath, string dstPath)
-        {
-            using(RegistryKey srcKey = GetRegistryKey(srcPath))
-            using(RegistryKey dstKey = GetRegistryKey(dstPath, true, true))
-            {
-                CopyTo(srcKey, dstKey);
-            }
-        }
+        public static void CopyTo(string srcPath, string dstPath) => Operations().Copy(srcPath, dstPath);
 
         public static void MoveTo(this RegistryKey srcKey, RegistryKey dstKey)
         {
-            CopyTo(srcKey, dstKey);
-            DeleteKeyTree(srcKey.Name, true);
+            CheckMatchingViews(srcKey, dstKey);
+            Operations(srcKey.View).TransferIntoEmptyDestination(srcKey.Name, dstKey.Name, true);
         }
 
-        public static void MoveTo(string srcPath, string dstPath)
+        public static void MoveTo(string srcPath, string dstPath) => Operations().Move(srcPath, dstPath);
+
+        private static void CheckMatchingViews(RegistryKey source, RegistryKey destination)
         {
-            CopyTo(srcPath, dstPath);
-            DeleteKeyTree(srcPath, true);
+            if(source == null || destination == null) throw new ArgumentNullException("Registry key");
+            RegistryView effective = Environment.Is64BitProcess ? RegistryView.Registry64 : RegistryView.Registry32;
+            if((source.View == RegistryView.Default ? effective : source.View)
+                != (destination.View == RegistryView.Default ? effective : destination.View))
+                throw new InvalidOperationException("Source and destination registry views differ.");
         }
-
         public static RegistryKey CreateSubKey(this RegistryKey key, string subKeyName, bool writable)
         {
             using(key.CreateSubKey(subKeyName))
@@ -77,26 +69,17 @@ namespace ContextMenuX.Methods
         /// <param name="throwOnMissingValue">找不到键值时是否抛出异常</param>
         public static void DeleteValue(string regPath, string valueName, bool throwOnMissingValue = false)
         {
-            GetRegistryKey(regPath, true)?.DeleteValue(valueName, throwOnMissingValue);
+            Operations().DeleteValue(regPath, valueName, throwOnMissingValue);
         }
+
+        public static void SetValue(string regPath, string valueName, object value, RegistryValueKind kind = RegistryValueKind.Unknown) =>
+            Operations().SetValue(regPath, valueName, value, kind);
 
         /// <summary>递归删除指定注册表项及所有子项</summary>
         /// <param name="regPath">注册表路径</param>
-        /// <param name="throwOnMissingKey">找不到注册表项或者没有操作权限时是否抛出异常</param>
-        public static void DeleteKeyTree(string regPath, bool throwOnMissingKey = false)
-        {
-            string dirPath = GetParentPath(regPath);
-            string keyName = GetKeyName(regPath);
-            try
-            {
-                GetRegistryKey(dirPath, true)?.DeleteSubKeyTree(keyName);
-            }
-            catch(Exception)
-            {
-                if(throwOnMissingKey) throw;
-            }
-        }
-
+        /// <param name="throwOnMissingKey">找不到注册表项时是否抛出异常；其他失败始终抛出</param>
+        public static void DeleteKeyTree(string regPath, bool throwOnMissingKey = false) =>
+            Operations().Delete(regPath, throwOnMissingKey);
         /// <summary>获取指定注册表路径的根项RegistryKey和不包含根项部分的注册表路径</summary>
         /// <param name="regPath">注册表路径</param>
         /// <param name="root">成功解析返回一个RegistryKey，否则抛出异常</param>
@@ -152,11 +135,7 @@ namespace ContextMenuX.Methods
             using(root)
             {
                 if(create) return root.CreateSubKey(keyPath, writable);
-                else
-                {
-                    RegTrustedInstaller.TakeRegTreeOwnerShip(keyPath);
-                    return root.OpenSubKey(keyPath, writable);
-                }
+                else return root.OpenSubKey(keyPath, writable);
             }
         }
 

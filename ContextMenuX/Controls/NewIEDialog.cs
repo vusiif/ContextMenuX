@@ -24,6 +24,8 @@ namespace ContextMenuX.Controls
         sealed class NewIEForm : NewItemForm
         {
             public string RegPath { get; set; }
+            // MenuExt stores a script path/URL, not a quoted executable command line.
+            public override string ItemCommand => Arguments.IsNullOrWhiteSpace() ? ItemFilePath : base.ItemCommand;
 
             protected override void InitializeComponents()
             {
@@ -58,7 +60,7 @@ namespace ContextMenuX.Controls
             private void AddNewItem()
             {
                 this.RegPath = $@"{IEList.IEPath}\{IEItem.MeParts[0]}\{ItemText.Replace("\\", "")}";
-                Microsoft.Win32.Registry.SetValue(RegPath, "", ItemCommand);
+                RegistryEx.SetValue(RegPath, "", ItemCommand);
             }
         }
     }

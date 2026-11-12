@@ -68,7 +68,7 @@ namespace ContextMenuX.Controls
                     tip = AppString.Menu.FileLocation;
                     this.Text = Path.GetFileNameWithoutExtension(groupPath);
                     this.Image = ResourceIcon.GetFolderIcon(groupPath).ToBitmap();
-                    openPath = () => ExternalProgram.OpenDirectory(groupPath);
+                    openPath = () => ExternalProgram.OpenDirectory(this.GroupPath);
                     break;
                 case PathType.Registry:
                     tip = AppString.Menu.RegistryLocation;

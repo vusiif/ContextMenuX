@@ -34,7 +34,8 @@ namespace ContextMenuX.Methods
                 if(flag) return kv.Value;
             }
             if(IsUTF8Bytes(fs)) return Encoding.UTF8; //不带BOM的UTF-8
-            return Encoding.Default;
+            // Preserve the Windows ANSI fallback used by .NET Framework; modern Encoding.Default is UTF-8.
+            return CodePagesEncodingProvider.Instance.GetEncoding(0) ?? Encoding.Default;
         }
 
         /// <summary>判断是否是不带 BOM 的 UTF8 格式</summary> 

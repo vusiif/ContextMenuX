@@ -18,6 +18,12 @@ namespace ContextMenuX.Controls
         }
 
         private bool? _Checked = null;
+        public void SetCheckedWithoutNotify(bool value)
+        {
+            _Checked = value;
+            this.Image = SwitchImage(value);
+        }
+
         public bool Checked
         {
             get => _Checked == true;

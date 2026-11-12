@@ -1,15 +1,18 @@
 ﻿using ContextMenuX.Controls.Interfaces;
 using ContextMenuX.Methods;
+using System;
 using System.IO;
+using System.Linq;
 using System.Windows.Forms;
 
 namespace ContextMenuX.Controls
 {
-    sealed class WinXGroupItem : FoldGroupItem, IChkVisibleItem, ITsiDeleteItem, ITsiTextItem
+    sealed class WinXGroupItem : FoldGroupItem, IChkVisibleItem, ICancelableDeleteItem, ITsiTextItem
     {
         public WinXGroupItem(string groupPath) : base(groupPath, ObjectPath.PathType.Directory)
         {
             InitializeComponents();
+            this.Text = ItemText;
         }
 
         public bool ItemVisible
@@ -20,19 +23,24 @@ namespace ContextMenuX.Controls
                 FileAttributes attributes = File.GetAttributes(GroupPath);
                 if(value) attributes &= ~FileAttributes.Hidden;
                 else attributes |= FileAttributes.Hidden;
-                File.SetAttributes(GroupPath, attributes);
+                GuardedFiles.History.SetDirectoryAttributes(WinXList.WinXPath, GroupPath, attributes);
                 if(Directory.GetFiles(GroupPath).Length > 0) ExplorerRestarter.Show();
             }
         }
 
         public string ItemText
         {
-            get => Path.GetFileNameWithoutExtension(GroupPath);
+            get => Path.GetFileName(GroupPath);
             set
             {
                 string newPath = $@"{WinXList.WinXPath}\{ObjectPath.RemoveIllegalChars(value)}";
-                Directory.Move(GroupPath, newPath);
+                string previous = GroupPath;
+                GuardedFiles.History.MoveDirectory(WinXList.WinXPath, previous, newPath);
                 this.GroupPath = newPath;
+                this.Text = Path.GetFileName(newPath);
+                if(Parent is WinXList list)
+                    foreach(WinXItem item in list.Controls.OfType<WinXItem>().Where(item => item.FoldGroupItem == this))
+                        item.FilePath = Path.Combine(newPath, Path.GetFileName(item.FilePath));
                 ExplorerRestarter.Show();
             }
         }
@@ -41,6 +49,7 @@ namespace ContextMenuX.Controls
         public DeleteMeMenuItem TsiDeleteMe { get; set; }
         public ChangeTextMenuItem TsiChangeText { get; set; }
         readonly ToolStripMenuItem TsiRestoreDefault = new ToolStripMenuItem(AppString.Menu.RestoreDefault);
+        internal Func<bool> ConfirmDelete { get; set; } = () => AppMessageBox.Show("将删除整个 WinX 组，操作前会保存目录和文件快照。是否继续？", MessageBoxButtons.YesNo) == DialogResult.Yes;
 
         private string DefaultGroupPath => $@"{WinXList.DefaultWinXPath}\{ItemText}";
 
@@ -53,22 +62,14 @@ namespace ContextMenuX.Controls
             this.ContextMenuStrip.Items.AddRange(new ToolStripItem[] { new ToolStripSeparator(),
                 TsiChangeText, TsiRestoreDefault, new ToolStripSeparator(), TsiDeleteMe });
             this.ContextMenuStrip.Opening += (sender, e) => TsiRestoreDefault.Enabled = Directory.Exists(DefaultGroupPath);
-            TsiRestoreDefault.Click += (sender, e) => RestoreDefault();
+            TsiRestoreDefault.Click += (sender, e) => { try { RestoreDefault(); } catch(Exception error) { AppMessageBox.Show(error.Message); } };
         }
 
         private void RestoreDefault()
         {
             if(AppMessageBox.Show(AppString.Message.RestoreDefault, MessageBoxButtons.OKCancel) == DialogResult.OK)
             {
-                File.SetAttributes(GroupPath, FileAttributes.Normal);
-                Directory.Delete(GroupPath, true);
-                Directory.CreateDirectory(GroupPath);
-                File.SetAttributes(GroupPath, File.GetAttributes(DefaultGroupPath));
-                foreach(string srcPath in Directory.GetFiles(DefaultGroupPath))
-                {
-                    string dstPath = $@"{GroupPath}\{Path.GetFileName(srcPath)}";
-                    File.Copy(srcPath, dstPath);
-                }
+                GuardedFiles.History.ReplaceDirectory(WinXList.WinXPath, GroupPath, DefaultGroupPath);
                 WinXList list = (WinXList)this.Parent;
                 list.ClearItems();
                 list.LoadItems();
@@ -78,17 +79,20 @@ namespace ContextMenuX.Controls
 
         public void DeleteMe()
         {
-            bool flag = Directory.GetFiles(GroupPath, "*.lnk").Length > 0;
-            if(flag && AppMessageBox.Show(AppString.Message.DeleteGroup, MessageBoxButtons.OKCancel) != DialogResult.OK) return;
-            File.SetAttributes(GroupPath, FileAttributes.Normal);
-            Directory.Delete(GroupPath, true);
-            if(flag)
+            TryDelete();
+        }
+
+        public bool TryDelete()
+        {
+            if(!ConfirmDelete()) return false;
+            GuardedFiles.History.DeleteDirectory(WinXList.WinXPath, GroupPath);
+            if(Parent is WinXList list)
             {
-                WinXList list = (WinXList)this.Parent;
-                list.ClearItems();
-                list.LoadItems();
-                ExplorerRestarter.Show();
+                foreach(WinXItem item in list.Controls.OfType<WinXItem>().Where(item => item.FoldGroupItem == this).ToArray())
+                { list.Controls.Remove(item); item.ShellLink?.Dispose(); item.Dispose(); }
             }
+            ExplorerRestarter.Show();
+            return true;
         }
     }
 }

@@ -114,7 +114,7 @@ namespace ContextMenuX.Methods
         private const int INFOTIPSIZE = 1024;
 
         private const uint SLGP_UNCPRIORITY = 2;
-        private const int STGM_READWRITE = 2;
+        private const int STGM_READ = 0;
 
         private const int SW_SHOWMAXIMIZED = 3;
         private const int SW_SHOWMINIMIZED = 2;
@@ -302,7 +302,7 @@ namespace ContextMenuX.Methods
         public void Load(string lnkPath)
         {
             this.ShortcutPath = lnkPath;
-            if(File.Exists(lnkPath)) PersistFile.Load(lnkPath, STGM_READWRITE);
+            if(File.Exists(lnkPath)) PersistFile.Load(lnkPath, STGM_READ);
         }
     }
 }

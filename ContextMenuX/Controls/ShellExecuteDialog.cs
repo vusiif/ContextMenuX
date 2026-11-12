@@ -29,12 +29,18 @@ namespace ContextMenuX.Controls
 
         public static string GetCommand(string fileName, string arguments, string verb, int windowStyle, string directory = null)
         {
-            arguments = arguments.Replace("\"", "\"\"");
+            foreach(string text in new[] { fileName, arguments, verb, directory })
+                if(text != null && text.IndexOfAny(new[] { '\r', '\n', '\0' }) >= 0)
+                    throw new ArgumentException("ShellExecute 参数不能包含换行或空字符。");
+            arguments = (arguments ?? "").Replace("\"", "\"\"");
             if(directory == null)
             {
                 ObjectPath.GetFullFilePath(fileName, out string filePath);
                 directory = Path.GetDirectoryName(filePath);
             }
+            fileName = (fileName ?? "").Replace("\"", "\"\"");
+            directory = (directory ?? "").Replace("\"", "\"\"");
+            verb = (verb ?? "").Replace("\"", "\"\"");
             return "mshta vbscript:createobject(\"shell.application\").shellexecute" +
                 $"(\"{fileName}\",\"{arguments}\",\"{directory}\",\"{verb}\",{windowStyle})(close)";
         }

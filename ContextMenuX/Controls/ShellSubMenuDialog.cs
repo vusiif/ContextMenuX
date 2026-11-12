@@ -86,14 +86,14 @@ namespace ContextMenuX.Controls
                 subNewItem.AddSeparator += () => AddSeparator();
 
                 string value = Microsoft.Win32.Registry.GetValue(ParentPath, "SubCommands", null)?.ToString();
-                Array.ForEach(value.Split(';'), cmd => SubKeyNames.Add(cmd.TrimStart()));
+                Array.ForEach((value ?? string.Empty).Split(';'), cmd => SubKeyNames.Add(cmd.TrimStart()));
                 SubKeyNames.RemoveAll(string.IsNullOrEmpty);
 
-                using(var shellKey = RegistryEx.GetRegistryKey(ShellItem.CommandStorePath, false, true))
+                using(var shellKey = RegistryEx.GetRegistryKey(ShellItem.CommandStorePath))
                 {
                     foreach(string keyName in SubKeyNames)
                     {
-                        using(var key = shellKey.OpenSubKey(keyName))
+                        using(var key = shellKey?.OpenSubKey(keyName))
                         {
                             MyListItem item;
                             if(key != null) item = new SubShellItem(this, keyName);
@@ -149,7 +149,7 @@ namespace ContextMenuX.Controls
 
             private void SaveSorting()
             {
-                Microsoft.Win32.Registry.SetValue(ParentPath, "SubCommands", string.Join(";", SubKeyNames.ToArray()));
+                RegistryEx.SetValue(ParentPath, "SubCommands", string.Join(";", SubKeyNames.ToArray()));
             }
 
             private void MoveItem(MyListItem item, bool isUp)
@@ -288,7 +288,6 @@ namespace ContextMenuX.Controls
                 using(var shellKey = RegistryEx.GetRegistryKey(ShellPath))
                 {
                     if(shellKey == null) return;
-                    RegTrustedInstaller.TakeRegTreeOwnerShip(shellKey.Name);
                     foreach(string keyName in shellKey.GetSubKeyNames())
                     {
                         string regPath = $@"{ShellPath}\{keyName}";
@@ -332,7 +331,7 @@ namespace ContextMenuX.Controls
                     regPath = $@"{ShellPath}\Item";
                 }
                 regPath = ObjectPath.GetNewPathWithIndex(regPath, ObjectPath.PathType.Registry);
-                Microsoft.Win32.Registry.SetValue(regPath, "CommandFlags", 0x8);
+                RegistryEx.SetValue(regPath, "CommandFlags", 0x8);
                 this.AddItem(new SeparatorItem(this, regPath));
             }
 
@@ -351,7 +350,8 @@ namespace ContextMenuX.Controls
                         string srcPath = $@"{dlg.ShellPath}\{keyName}";
                         string dstPath = ObjectPath.GetNewPathWithIndex($@"{ShellPath}\{keyName}", ObjectPath.PathType.Registry);
 
-                        RegistryEx.CopyTo(srcPath, dstPath);
+                        try { RegistryEx.CopyTo(srcPath, dstPath); }
+                        catch(Exception exception) { AppMessageBox.Show("复制未完成。\r\n" + exception.Message); return; }
                         this.AddItem(new SubShellItem(this, dstPath));
                     }
                 }
@@ -382,9 +382,18 @@ namespace ContextMenuX.Controls
                     string path1 = GetItemRegPath(item);
                     string path2 = GetItemRegPath(otherItem);
                     string tempPath = ObjectPath.GetNewPathWithIndex(path1, ObjectPath.PathType.Registry);
-                    RegistryEx.MoveTo(path1, tempPath);
-                    RegistryEx.MoveTo(path2, path1);
-                    RegistryEx.MoveTo(tempPath, path2);
+                    try
+                    {
+                        RegistryEx.MoveTo(path1, tempPath);
+                        RegistryEx.MoveTo(path2, path1);
+                        RegistryEx.MoveTo(tempPath, path2);
+                    }
+                    catch(Exception exception)
+                    {
+                        this.SetItemIndex(item, index);
+                        AppMessageBox.Show("排序未完成，请刷新并核对备份。\r\n" + exception.Message);
+                        return;
+                    }
                     SetItemRegPath(item, path2);
                     SetItemRegPath(otherItem, path1);
                 }

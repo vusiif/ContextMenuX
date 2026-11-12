@@ -47,6 +47,7 @@ namespace ContextMenuX.Controls
                 AutoSize = true
             };
             readonly ShellExecuteCheckBox chkSE = new ShellExecuteCheckBox();
+            readonly Button btnPreview = new Button { Text = "校验 / 编辑完整命令…", AutoSize = true };
 
             static readonly string[] DirScenePaths = {
                 ShellList.MENUPATH_DIRECTORY,
@@ -70,6 +71,28 @@ namespace ContextMenuX.Controls
                 rdoSingle.Left = lblCommand.Left;
                 rdoMulti.Left = rdoSingle.Right + 20.DpiZoom();
                 chkSE.Left = rdoMulti.Right + 20.DpiZoom();
+                btnPreview.Left = lblCommand.Left;
+                btnPreview.Top = btnOK.Bottom + 16.DpiZoom();
+                Controls.Add(btnPreview);
+                ClientSize = new System.Drawing.Size(ClientSize.Width, btnPreview.Bottom + 20.DpiZoom());
+                MinimumSize = Size;
+                btnPreview.Click += (sender, e) =>
+                {
+                    using(var editor = new CommandEditorDialog(ScenePath))
+                    {
+                        editor.Command = chkSE.Checked ? ShellExecuteDialog.GetCommand(ItemFilePath, Arguments, chkSE.Verb, chkSE.WindowStyle) : ItemCommand;
+                        editor.ReadOnlyTemplate = chkSE.Checked;
+                        if(editor.ShowDialog(this) != DialogResult.OK) return;
+                        if(chkSE.Checked) return;
+                        if(!CommandTemplate.TrySplit(editor.Command, out string program, out string arguments))
+                        {
+                            AppMessageBox.Show("无法拆分程序路径与参数，请检查程序路径引号。");
+                            return;
+                        }
+                        ItemFilePath = program;
+                        Arguments = arguments;
+                    }
+                };
 
                 rdoMulti.CheckedChanged += (sender, e) =>
                 {
@@ -85,6 +108,7 @@ namespace ContextMenuX.Controls
                     }
                     lblCommand.Enabled = txtFilePath.Enabled = lblArguments.Enabled
                     = txtArguments.Enabled = btnBrowse.Enabled = chkSE.Enabled = !rdoMulti.Checked;
+                    btnPreview.Enabled = !rdoMulti.Checked;
                 };
 
                 btnBrowse.Click += (sender, e) => BrowseFile();
@@ -97,8 +121,27 @@ namespace ContextMenuX.Controls
                     }
                     else
                     {
-                        AddNewItem();
-                        DialogResult = DialogResult.OK;
+                        if(!rdoMulti.Checked)
+                        {
+                            if(ItemFilePath.IsNullOrWhiteSpace())
+                            {
+                                AppMessageBox.Show(AppString.Message.CommandCannotBeEmpty);
+                                return;
+                            }
+                            if(ItemCommand.IndexOfAny(new[] { '\r', '\n', '\0' }) >= 0)
+                            {
+                                AppMessageBox.Show("命令模板不能包含换行或空字符。");
+                                return;
+                            }
+                            string[] issues = CommandTemplate.Inspect(ItemCommand);
+                            if(issues.Length > 0 && AppMessageBox.Show(string.Join("\n", issues) + "\n\n仍然创建此菜单？", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+                        }
+                        try
+                        {
+                            AddNewItem();
+                            DialogResult = DialogResult.OK;
+                        }
+                        catch(Exception exception) { AppMessageBox.Show(exception.Message); }
                     }
                 };
             }
@@ -127,7 +170,7 @@ namespace ContextMenuX.Controls
                     if(File.Exists(exePath))
                     {
                         ItemFilePath = exePath;
-                        Arguments = filePath;
+                        Arguments = "\"" + filePath + "\"";
                         if(!arguments.IsNullOrWhiteSpace()) Arguments += " " + arguments;
                     }
                     else
