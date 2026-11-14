@@ -80,6 +80,24 @@ internal static class HistorySmoke
             }
             string valueEdit = CreateValue("00-value-edit", true);
             string valueCreate = CreateValue("00-value-new", false);
+            string CreateMenuRecord(string name, bool completed)
+            {
+                string file = Path.Combine(fixture, name + ".registry.json");
+                var plan = new RegistryTreeOperations.Backup { SchemaVersion = 3, SnapshotKind = "CreatedTree", Operation = "CreateTree",
+                    Source = @"HKEY_CURRENT_USER\Software\ContextMenuX.Tests\HistoryMenu", View = RegistryView.Registry64,
+                    Tree = RegistryTreeOperations.CreateMenuPlan("Fixture", "notepad.exe", false) };
+                void Save(string target, RegistryTreeOperations.Backup value)
+                {
+                    byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(value);
+                    File.WriteAllBytes(target, bytes);
+                    File.WriteAllText(target + ".sha256", Convert.ToHexString(SHA256.HashData(bytes)));
+                }
+                Save(file, plan);
+                if(completed) Save(file + ".created.json", new RegistryTreeOperations.Backup { Source = plan.Source, View = plan.View, Tree = plan.Tree });
+                return file;
+            }
+            string createdMenu = CreateMenuRecord("00-created-completed", true);
+            string incompleteMenu = CreateMenuRecord("00-created-incomplete", false);
             var before = Directory.GetFiles(fixture).ToDictionary(f => f, f => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(f))));
             Assembly assembly = typeof(RegistryTreeOperations).Assembly;
             assembly.GetType("ContextMenuX.Methods.AppString", true)!.GetMethod("LoadStrings")!.Invoke(null, null);
@@ -91,7 +109,7 @@ internal static class HistorySmoke
                 var history = (ListView)type.GetField("history", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
                 var restore = (Button)type.GetField("restore", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
                 var original = (Button)type.GetField("restoreOriginal", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
-                Check(history.Items.Count == 7, "all tree and value entries including damaged snapshot are displayed");
+                Check(history.Items.Count == 9, "tree, value and creation entries including damaged snapshot are displayed");
                 void Select(string file)
                 {
                     foreach(ListViewItem entry in history.Items) entry.Selected = false;
@@ -110,6 +128,10 @@ internal static class HistorySmoke
                 Check(restore.Enabled && original.Enabled, "value snapshot offers single-value restore or a new-key data copy");
                 Select(valueCreate);
                 Check(!restore.Enabled && original.Enabled, "newly created value only offers removal at original position");
+                Select(incompleteMenu);
+                Check(restore.Enabled && !original.Enabled, "creation without a completion receipt only allows a plan data copy");
+                Select(createdMenu);
+                Check(original.Enabled && original.Text.Contains("撤销新建"), "verified creation record exposes explicit undo action");
                 if(renderDirectory != null)
                 {
                     Directory.CreateDirectory(renderDirectory);

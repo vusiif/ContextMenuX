@@ -107,7 +107,9 @@ namespace ContextMenuX.Controls
         {
             RegistryBackupInfo info = Selected;
             restore.Enabled = info != null && (info.SnapshotKind != "Value" || info.HasOriginalValue);
-            restoreOriginal.Enabled = info != null && (info.SnapshotKind == "Value" || info.Operation == "Move" || info.Operation == "Delete");
+            restoreOriginal.Text = info?.SnapshotKind == "CreatedTree" ? "撤销新建菜单…" : "恢复到原位置…";
+            restoreOriginal.Enabled = info != null && (info.SnapshotKind == "CreatedTree" ? RegistryTreeOperations.CanUndoCreation(info.FilePath)
+                : info.SnapshotKind == "Value" || info.Operation == "Move" || info.Operation == "Delete");
             if(info == null)
             {
                 details.Text = history.SelectedItems.Count == 0 ? "" : history.SelectedItems[0].Tag?.ToString();
@@ -118,6 +120,8 @@ namespace ContextMenuX.Controls
                 + "\r\n目标位置：" + info.Destination + "\r\n注册表视图：" + info.View
                 + (info.SnapshotKind == "Value" ? "\r\n单值名称：" + (info.ValueName.Length == 0 ? "(默认)" : info.ValueName)
                     + "\r\n修改前：" + (info.HasOriginalValue ? "有此值；原位还原将恢复原数据和类型。" : "无此值；原位还原将移除此值，保留其他值和键。") : "")
+                + (info.SnapshotKind == "CreatedTree" ? "\r\n创建前：目标不存在。撤销将删除未被改变的新菜单；复制到新位置使用创建计划中的数据。"
+                    + "\r\n自动撤销还需要校验创建完成记录及当前数据/权限。" : "")
                 + "\r\n数据与 SHA256 校验通过；状态文件不包含在此校验中。"
                 + (string.IsNullOrEmpty(info.Error) ? "" : "\r\n记录的错误：" + info.Error);
         }
@@ -139,27 +143,30 @@ namespace ContextMenuX.Controls
                         destination = input.Text;
                     }
                 }
-                string condition = info.SnapshotKind == "Value" && original
+                string condition = info.SnapshotKind == "CreatedTree" && original
+                    ? "将删除此记录创建的新菜单；要求数据和权限仍匹配创建完成记录。撤销删除会另存数据快照。"
+                    : info.SnapshotKind == "Value" && original
                     ? "只还原这个值，要求当前值仍匹配此操作的保存结果；其他值和键保持不变。"
                     : "目标项必须不存在，不覆盖已有数据。";
                 if(AppMessageBox.Show("恢复以下位置：\r\n" + destination + "\r\n视图：" + info.View
                     + (info.SnapshotKind == "Value" ? "\r\n值：" + (info.ValueName.Length == 0 ? "(默认)" : info.ValueName) : "")
                     + "\r\n" + condition + "\r\n不恢复 Owner/DACL。写入菜单路径可能立即影响资源管理器。\r\n是否继续？", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
                 var operations = new RegistryTreeOperations(backupDirectory, info.View);
-                if(info.SnapshotKind == "Value")
+                if(info.SnapshotKind == "CreatedTree" && original) operations.UndoCreation(info.FilePath);
+                else if(info.SnapshotKind == "Value")
                 {
                     if(original) operations.RestoreValue(info.FilePath);
                     else operations.RestoreValueToNewKey(info.FilePath, destination);
                 }
                 else operations.RestoreData(info.FilePath, destination);
                 ReloadHistory();
-                AppMessageBox.Show("数据恢复完成：\r\n" + destination, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                AppMessageBox.Show((info.SnapshotKind == "CreatedTree" && original ? "新建菜单已撤销（或原项已不存在）：\r\n" : "数据恢复完成：\r\n") + destination, MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             catch(Exception exception) { AppMessageBox.Show("恢复未完成。\r\n" + exception.Message); }
         }
 
         static string OperationText(string operation) => operation switch
-        { "Copy" => "复制", "Move" => "移动", "Delete" => "删除", "RestoreData" => "恢复数据",
+        { "Copy" => "复制", "Move" => "移动", "Delete" => "删除", "RestoreData" => "恢复数据", "CreateTree" => "新建菜单",
             "SetValue" => "写入单值", "DeleteValue" => "删除单值", "RestoreValue" => "还原单值", "RestoreValueData" => "恢复单值副本", _ => operation ?? "未知" };
         static string StateText(string state) => state switch
         { "Prepared" => "已准备 / 未确认完成", "DestinationVerified" => "目标已校验 / 未确认完成", "Completed" => "已完成", "Failed" => "失败 / 可能部分完成", _ => "未知 / 需核对" };

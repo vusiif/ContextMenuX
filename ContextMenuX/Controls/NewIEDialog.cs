@@ -10,6 +10,12 @@ namespace ContextMenuX.Controls
         public string RegPath { get; private set; }
         public override void Reset() { }
 
+        internal static string CreateRegistration(string iePath, string text, string script)
+        {
+            RegistryEx.CreateIEMenu(iePath, text, script);
+            return iePath + @"\MenuExt\" + text;
+        }
+
         protected override bool RunDialog(IntPtr hwndOwner)
         {
             using(NewIEForm frm = new NewIEForm())
@@ -30,6 +36,12 @@ namespace ContextMenuX.Controls
             protected override void InitializeComponents()
             {
                 base.InitializeComponents();
+                var scope = new Label { AutoSize = true, Left = lblCommand.Left, Top = btnOK.Bottom + 12.DpiZoom(),
+                    MaximumSize = new System.Drawing.Size(ClientSize.Width - 40.DpiZoom(), 0),
+                    Text = "仅管理旧版 IE MenuExt；不适用于 Edge。新建前保存计划，可从操作历史撤销。" };
+                Controls.Add(scope);
+                ClientSize = new System.Drawing.Size(ClientSize.Width, scope.Bottom + 20.DpiZoom());
+                MinimumSize = Size;
                 btnOK.Click += (sender, e) =>
                 {
                     if(ItemText.IsNullOrWhiteSpace())
@@ -42,8 +54,12 @@ namespace ContextMenuX.Controls
                         AppMessageBox.Show(AppString.Message.CommandCannotBeEmpty);
                         return;
                     }
-                    AddNewItem();
-                    DialogResult = DialogResult.OK;
+                    try
+                    {
+                        AddNewItem();
+                        DialogResult = DialogResult.OK;
+                    }
+                    catch(Exception error) { AppMessageBox.Show("新建 IE 菜单未完成。\r\n" + error.Message); }
                 };
 
                 btnBrowse.Click += (sender, e) =>
@@ -59,8 +75,7 @@ namespace ContextMenuX.Controls
 
             private void AddNewItem()
             {
-                this.RegPath = $@"{IEList.IEPath}\{IEItem.MeParts[0]}\{ItemText.Replace("\\", "")}";
-                RegistryEx.SetValue(RegPath, "", ItemCommand);
+                this.RegPath = CreateRegistration(IEList.IEPath, ItemText, ItemCommand);
             }
         }
     }

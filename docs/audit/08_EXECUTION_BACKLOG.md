@@ -2,7 +2,39 @@
 
 提交说明：用户已授权先提交并推送当前源码、测试工具和项目文档，再继续实现。下文“未提交”描述保留其记录时点含义，当前 Git 状态以实际提交历史为准。`.sandbox-test/`、bin/obj、artifacts 和本机快照结果不纳入提交。
 
-## 当前状态（2026-11-11，10.0.0 目录组与恢复默认）
+## 当前状态（2026-11-13，IE 创建与子菜单只读加载）
+
+IE MenuExt 新建已接入完整树计划、完成记录与撤销；已有或禁用同名项拒绝覆盖，含反斜杠/NUL/空白名称拒绝，避免写到父项。保留脚本路径和 URL 原样数据，失败不返回成功路径，表单说明仅适用于旧版 IE。私有子菜单构造不再自动补写 MUIVerb，继续显示项名回退；增强 XML 四种显式值写入接入 RegistryEx 单值保护。增强动作的整树创建、生成脚本及多项联合恢复尚未覆盖，不能称整个动作可回滚。
+
+实跑 **102 项 HKCU 集成、33 项命令、17 项历史和 33 页导航/刷新通过**；六处注册表 Owner/DACL/原始值及四个快捷方式不变。新增 12 项覆盖 IE 创建后端/拒绝覆盖/撤销、私有子菜单实际控件只读加载、增强值历史及逐项恢复。首轮新增显示断言误读 Control.Text 导致失败，已按 MyListItem.Text 修正并完整重跑通过；首次失败证据保留。结果 `.sandbox-test/results/registry-legacy-10-final/`，两轮测试 GUID 根均另行核实不存在。命令/历史/导航临时 profile 已清理，保留必要快照；无后台测试或外部 Agent。150% IE 表单渲染图 `artifacts/ui-review/10.0-legacy/command-ie.png` 已查看，非 WGC 截图。
+
+Debug 构建、自包含发布通过；发布目录 285 文件（不计 SHA256SUMS.txt），版本 10.0.0 / 10.0.0.0，DLL 与 RID 构建一致，SHA256 `89632CB1953909ABEE751F2D993DCA364C750AC93EDA4D0A20A48CCFA7B1A408`。完整清单及 `ContextMenuX/obj/feature-checks-result.json` 已更新；目录 27/文件 35 项沿用既有结果，本批未重复。保留 UTF7/WebClient 旧告警和 NU1900（漏洞数据未完成检查）。未操作 guest、真实系统菜单或在线脚本。
+
+最后已推送提交仍为 `a868de069876c47d3569d83928377ce243ee8cbe`，随后各批改动尚未提交。下一步推进增强菜单整树与脚本保护、其他失败/取消回归，再做机制能力、现代发现、文案及 CI。真实 ACL、Win11、新版 VM 写入/恢复仍待验收，完整 10.0 未完成。
+
+## 上一批状态（2026-11-11，OpenWith 与 ShellNew 创建）
+
+上阶段远端提交仍为 `a868de069876c47d3569d83928377ce243ee8cbe`；上批 Shell 创建及本批后续改动均尚未再次提交。OpenWith 完整应用注册改用创建计划及完成记录，可按未变数据/权限撤销，同名树拒绝覆盖；表单说明当前用户范围，Applications 缺失时列表能正常加载。ShellNew 新建 NullFile/Binary Data 同样接入，保留已有或禁用项。缺少默认关联时先用带预期值检查的单值操作补写，单独记录；界面说明分别恢复，失败不宣称整体回滚。详见 [创建与撤销边界](../security/REGISTRY_CREATION_OPERATIONS.md)。
+
+实跑 **90 项 HKCU 集成、32 项命令、17 项历史、33 页导航/刷新通过**，包括新增 15 项 OpenWith 注册后端/ShellNew 服务检查。六处注册表 Owner/DACL/原始值及四个快捷方式不变。OpenWith 150% 控件渲染已查看，图在 `artifacts/ui-review/10.0-registration/`，非 WGC 截图；真实 HKCR 表单提交、在线模板下载和系统刷新未验收。结果和独立核实测试根不存在的证据在 `.sandbox-test/results/registry-registration-10/`。临时 command/history/navigation profile 已清理，保留实际后端快照与必要证据。目录 27/文件 35 项沿用旧批次结果，本批未重复。
+
+Debug 构建、自包含发布通过；版本 10.0.0 / 10.0.0.0，285 文件（不计 SHA256SUMS.txt），DLL 与 RID 构建一致，SHA256 `EB60FE7838320E7E0A30C0DBD13774A4AB22EF13E9ECCFD5B6757C1BB9C29E0D`。完整清单已更新，摘要 `ContextMenuX/obj/feature-checks-result.json`。保留 UTF7/WebClient 旧告警与 NU1900。guest 未改动，无后台测试或外部 Agent。
+
+下一步：继续其他整体创建（包括 IE MenuExt）、剩余直接 RegistryKey 写入和动作失败/取消回归，再推进机制能力、现代发现、文案与 CI。真实 HKCR/ACL、Win11、新版 VM 写入与恢复仍待验收，完整 10.0 未完成。
+
+## 上一批状态（2026-11-11，先提交推送，再接入新建菜单）
+
+已按用户要求提交并推送至 origin/master：`a868de069876c47d3569d83928377ce243ee8cbe`，`feat: migrate ContextMenuX 10.0 to .NET 10 with guarded recovery`。远端 ls-remote 与本地 HEAD 一致；90 个源码、测试工具及文档文件，不包含本机测试/发布产物。下述新建功能为推送后的继续开发，尚未提交。
+
+NewShellForm 一级命令和多级菜单已改用 schema 3 创建计划，写入前保存计划、完成后保存校验记录；HKCR 新建明确写入当前用户 Classes。历史提供核对数据及权限后的撤销，新建中断或完成记录损坏时不开放自动删除。撤销另存删除快照，计划仍可复制到新位置。详见 [REGISTRY_CREATION_OPERATIONS.md](../security/REGISTRY_CREATION_OPERATIONS.md)。
+
+本批实跑：**75 项 HKCU 集成（含 14 项新建检查）、31 项命令、17 项历史检查通过**；33 页导航/刷新、六处注册表 Owner/DACL/原始值与四个快捷方式不变。独立核实专用 GUID 注册表根已清理；命令/历史/导航临时 profile 已清理，保留注册表测试 profile 中的实际表单备份及必要结果。渲染图 `artifacts/ui-review/10.0-creation/` 已查看新建表单 150% 渲染，非 WGC 截图。旧目录 27/文件 35 项沿用上批结果，本批未重复。
+
+Debug、自包含发布通过；版本 10.0.0 / 10.0.0.0，发布目录 `artifacts/ContextMenuX-10.0.0-win-x64/` 含 285 文件（不计 `SHA256SUMS.txt`），发布 DLL 与 RID 构建一致，SHA256 `110A937928053ACD3FF2E7CE00886E2DC9DFC7B7A16BBA5D3B5DE3ADCAB79C19`。清单已重生成，摘要 `ContextMenuX/obj/feature-checks-result.json`；注册表实测与清理证据 `.sandbox-test/results/registry-creation-10/`。保留 UTF7/WebClient 旧告警与 NU1900（漏洞数据检查未完成）。无后台测试或外部 Agent，guest 未操作。
+
+下一步：继续 OpenWith/ShellNew 等整体创建及直接 RegistryKey 写入保护，补齐动作失败/取消回归，再推进机制能力与现代菜单发现、文案和 CI。真实 HKCR/ACL、Win11、新版虚拟机写入与恢复尚未验收，完整 10.0 未完成。
+
+## 上一批状态（2026-11-11，10.0.0 目录组与恢复默认）
 
 目录快照版本 2 已实现，旧文件版本 1 保持兼容。WinX 组的新建、改名、显示、删除、恢复默认，以及发送到整页恢复默认已接入；不再直接递归删除目录，按声明边界和条目清单处理。成功记录可在整树现场匹配时恢复，失败目录只提供副本提取，保留部分现场和额外文件，不把失败现场当成可自动覆盖的成功输出。详见 [DIRECTORY_OPERATIONS.md](../security/DIRECTORY_OPERATIONS.md)。
 

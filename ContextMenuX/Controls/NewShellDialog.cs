@@ -48,6 +48,7 @@ namespace ContextMenuX.Controls
             };
             readonly ShellExecuteCheckBox chkSE = new ShellExecuteCheckBox();
             readonly Button btnPreview = new Button { Text = "校验 / 编辑完整命令…", AutoSize = true };
+            readonly Label lblCreationScope = new Label { AutoSize = true };
 
             static readonly string[] DirScenePaths = {
                 ShellList.MENUPATH_DIRECTORY,
@@ -74,7 +75,12 @@ namespace ContextMenuX.Controls
                 btnPreview.Left = lblCommand.Left;
                 btnPreview.Top = btnOK.Bottom + 16.DpiZoom();
                 Controls.Add(btnPreview);
-                ClientSize = new System.Drawing.Size(ClientSize.Width, btnPreview.Bottom + 20.DpiZoom());
+                lblCreationScope.Left = lblCommand.Left;
+                lblCreationScope.Top = btnPreview.Bottom + 10.DpiZoom();
+                lblCreationScope.MaximumSize = new System.Drawing.Size(ClientSize.Width - 40.DpiZoom(), 0);
+                Controls.Add(lblCreationScope);
+                lblCreationScope.Text = "创建前保存计划；HKCR 新项目写入当前用户 HKCU\\Software\\Classes。";
+                ClientSize = new System.Drawing.Size(ClientSize.Width, lblCreationScope.Bottom + 20.DpiZoom());
                 MinimumSize = Size;
                 btnPreview.Click += (sender, e) =>
                 {
@@ -198,29 +204,11 @@ namespace ContextMenuX.Controls
 
             private void AddNewItem()
             {
-                using(var shellKey = RegistryEx.GetRegistryKey(ShellPath, true, true))
-                {
-                    string keyName = "Item";
-                    NewItemRegPath = ObjectPath.GetNewPathWithIndex($@"{ShellPath}\{keyName}", ObjectPath.PathType.Registry, 0);
-                    keyName = RegistryEx.GetKeyName(NewItemRegPath);
-
-                    using(var key = shellKey.CreateSubKey(keyName, true))
-                    {
-                        key.SetValue("MUIVerb", ItemText);
-                        if(rdoMulti.Checked)
-                            key.SetValue("SubCommands", "");
-                        else
-                        {
-                            if(!ItemCommand.IsNullOrWhiteSpace())
-                            {
-                                string command;
-                                if(!chkSE.Checked) command = ItemCommand;
-                                else command = ShellExecuteDialog.GetCommand(ItemFilePath, Arguments, chkSE.Verb, chkSE.WindowStyle);
-                                key.CreateSubKey("command", true).SetValue("", command);
-                            }
-                        }
-                    }
-                }
+                string path = ObjectPath.GetNewPathWithIndex($@"{ShellPath}\Item", ObjectPath.PathType.Registry, 0);
+                string command = rdoMulti.Checked ? null : chkSE.Checked
+                    ? ShellExecuteDialog.GetCommand(ItemFilePath, Arguments, chkSE.Verb, chkSE.WindowStyle) : ItemCommand;
+                RegistryEx.CreateTree(path, RegistryTreeOperations.CreateMenuPlan(ItemText, command, rdoMulti.Checked));
+                NewItemRegPath = path;
             }
         }
     }

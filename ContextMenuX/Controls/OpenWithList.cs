@@ -28,6 +28,7 @@ namespace ContextMenuX.Controls
             using(RegistryKey root = Registry.ClassesRoot)
             using(RegistryKey appKey = root.OpenSubKey("Applications"))
             {
+                if(appKey == null) return;
                 foreach(string appName in appKey.GetSubKeyNames())
                 {
                     if(!appName.Contains('.')) continue;//需要为有扩展名的文件名

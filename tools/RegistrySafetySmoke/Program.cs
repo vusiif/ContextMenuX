@@ -21,6 +21,8 @@ internal static class Program
         bool ownsRoot = false;
         try
         {
+            Application.SetHighDpiMode(HighDpiMode.SystemAware);
+            System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
             using(var existing = Registry.CurrentUser.OpenSubKey(RelativeRoot))
                 if(existing != null) throw new InvalidOperationException("Test namespace already exists.");
             using(var key = Registry.CurrentUser.CreateSubKey(RelativeRoot)) ownsRoot = true;
@@ -117,6 +119,9 @@ internal static class Program
             }
 
             ValueSafetySmoke.Run(Root, output, Check);
+            CreationSafetySmoke.Run(Root, output, Check);
+            RegistrationSafetySmoke.Run(Root, output, Check);
+            LegacyMenuSafetySmoke.Run(Root, output, Check);
             CheckDisplayRefreshDoesNotWrite();
 
             File.WriteAllText(Path.Combine(output, "result.json"), JsonSerializer.Serialize(new { Success = true, Passed = passed, TestRoot = Root, BackupDirectory = operations.BackupDirectory }, new JsonSerializerOptions { WriteIndented = true }));
@@ -153,8 +158,6 @@ internal static class Program
 
     private static void CheckDisplayRefreshDoesNotWrite()
     {
-        Application.SetHighDpiMode(HighDpiMode.SystemAware);
-        System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
         typeof(RegistryEx).Assembly.GetType("ContextMenuX.Methods.AppString", true)!.GetMethod("LoadStrings")!.Invoke(null, null);
         string path = Root + @"\UiVerb";
         using(var key = RegistryEx.GetRegistryKey(path, true, true))

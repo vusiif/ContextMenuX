@@ -75,6 +75,13 @@ namespace ContextMenuX.Methods
         public static void SetValue(string regPath, string valueName, object value, RegistryValueKind kind = RegistryValueKind.Unknown) =>
             Operations().SetValue(regPath, valueName, value, kind);
 
+        public static void CreateShellNew(string extensionPath, string openMode, byte[] data) =>
+            Operations().CreateShellNew(extensionPath, openMode, data);
+
+        public static string CreateTree(string regPath, RegistryTreeOperations.Tree plan) => Operations().CreateTree(regPath, plan);
+
+        public static void CreateIEMenu(string iePath, string text, string script) => Operations().CreateIEMenu(iePath, text, script);
+
         /// <summary>递归删除指定注册表项及所有子项</summary>
         /// <param name="regPath">注册表路径</param>
         /// <param name="throwOnMissingKey">找不到注册表项时是否抛出异常；其他失败始终抛出</param>

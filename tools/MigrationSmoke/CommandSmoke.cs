@@ -106,6 +106,21 @@ internal static class CommandSmoke
             }
             form.Close();
         }
+        Type newOpenWith = assembly.GetType("ContextMenuX.Controls.NewOpenWithDialog+NewOpenWithForm", true)!;
+        using(var form = (Form)Activator.CreateInstance(newOpenWith, true)!)
+        {
+            form.Show();
+            Application.DoEvents();
+            Label scope = form.Controls.OfType<Label>().Single(label => label.Text.Contains("同名应用项"));
+            Check(scope.Visible && scope.Bottom <= form.ClientSize.Height, "OpenWith creation scope and undo guidance are visible");
+            if(renderDirectory != null)
+            {
+                using var bitmap = new Bitmap(form.Width, form.Height);
+                form.DrawToBitmap(bitmap, new Rectangle(Point.Empty, form.Size));
+                bitmap.Save(Path.Combine(renderDirectory, "command-openwith.png"), ImageFormat.Png);
+            }
+            form.Close();
+        }
         // Exercise the existing creation form without clicking any registry-writing control.
         Type newItem = assembly.GetType("ContextMenuX.Controls.NewItemForm", true)!;
         using(var form = (Form)Activator.CreateInstance(newItem, true)!)
@@ -124,6 +139,17 @@ internal static class CommandSmoke
             newIe.GetProperty("ItemFilePath")!.SetValue(form, "https://example.invalid/menu.html");
             Check((string)newIe.GetProperty("ItemCommand")!.GetValue(form)! == "https://example.invalid/menu.html",
                 "IE script URL is preserved without network access");
+            form.Show();
+            Application.DoEvents();
+            Label scope = form.Controls.OfType<Label>().Single(label => label.Text.Contains("MenuExt"));
+            Check(scope.Visible && scope.Bottom <= form.ClientSize.Height, "IE creation scope and undo guidance are visible");
+            if(renderDirectory != null)
+            {
+                using var bitmap = new Bitmap(form.Width, form.Height);
+                form.DrawToBitmap(bitmap, new Rectangle(Point.Empty, form.Size));
+                bitmap.Save(Path.Combine(renderDirectory, "command-ie.png"), ImageFormat.Png);
+            }
+            form.Close();
         }
         string shellCommand = (string)shellExecute.GetMethod("GetCommand")!.Invoke(null, new object?[] { "tool.exe", "\"a b\"", "open", 1, "C:\\a\"b" })!;
         Check(shellCommand.Contains("a\"\"b") && shellCommand.Contains("\"\"a b\"\""), "ShellExecute string escaping");

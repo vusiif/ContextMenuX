@@ -158,7 +158,7 @@ namespace ContextMenuX.Methods
             lock(Gate)
             {
                 Backup backup = ReadBackup(backupFile);
-                if(backup.SnapshotKind != "Tree") throw new InvalidOperationException("单值快照请使用单值恢复入口，不能作为整棵树恢复。");
+                if(backup.SnapshotKind != "Tree" && backup.SnapshotKind != "CreatedTree") throw new InvalidOperationException("单值快照请使用单值恢复入口，不能作为整棵树恢复。");
                 if(backup.View != View) throw new InvalidOperationException("备份与当前注册表视图不一致。");
                 destination = Normalize(destination);
                 if(Parse(destination).Hive == RegistryHive.ClassesRoot)

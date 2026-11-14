@@ -182,10 +182,13 @@ namespace ContextMenuX.Methods
 
         static void ValidateBackup(Backup backup)
         {
-            if(backup == null || backup.Tree == null || (backup.SchemaVersion != 1 && backup.SchemaVersion != 2))
+            if(backup == null || backup.Tree == null || (backup.SchemaVersion != 1 && backup.SchemaVersion != 2 && backup.SchemaVersion != 3))
                 throw new InvalidDataException("注册表数据备份格式无效。");
             ValidateTree(backup.Tree);
             if(backup.SchemaVersion == 1 && backup.SnapshotKind == "Tree") return;
+            if(backup.SchemaVersion == 3 && backup.SnapshotKind == "CreatedTree" && backup.Operation == "CreateTree"
+                && !backup.KeyExistedBefore && (backup.View == RegistryView.Registry32 || backup.View == RegistryView.Registry64)
+                && Normalize(backup.Source) == backup.Source && Parse(backup.Source).Hive != RegistryHive.ClassesRoot) return;
             if(backup.SchemaVersion != 2 || backup.SnapshotKind != "Value" || backup.ValueName == null
                 || backup.ValueName.Contains('\0') || backup.Tree.Values.Count > 1 || backup.Tree.Children.Count != 0
                 || (backup.View != RegistryView.Registry32 && backup.View != RegistryView.Registry64)

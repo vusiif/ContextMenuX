@@ -165,18 +165,14 @@ namespace ContextMenuX.Controls
                         }
                     }
 
-                    using(RegistryKey root = Registry.ClassesRoot)
-                    using(RegistryKey exKey = root.OpenSubKey(extension, true))
-                    using(RegistryKey snKey = exKey.CreateSubKey("ShellNew", true))
+                    string extensionPath = $@"{RegistryEx.CLASSES_ROOT}\{extension}";
+                    if(AppMessageBox.Show("新建项将写入当前用户 Classes，并保存创建记录。\r\n"
+                        + "若扩展名缺少默认关联，会另存单值记录后补写；两项需分别恢复。\r\n是否继续？", MessageBoxButtons.OKCancel) != DialogResult.OK) return;
+                    try
                     {
-                        string defaultOpenMode = exKey.GetValue("")?.ToString();
-                        if(string.IsNullOrEmpty(defaultOpenMode)) exKey.SetValue("", openMode);
-
                         byte[] bytes = GetWebShellNewData(extension);
-                        if(bytes != null) snKey.SetValue("Data", bytes, RegistryValueKind.Binary);
-                        else snKey.SetValue("NullFile", "", RegistryValueKind.String);
-
-                        ShellNewItem item = new ShellNewItem(this, snKey.Name);
+                        RegistryEx.CreateShellNew(extensionPath, openMode, bytes);
+                        ShellNewItem item = new ShellNewItem(this, extensionPath + @"\ShellNew");
                         this.AddItem(item);
                         item.Focus();
                         if(item.ItemText.IsNullOrWhiteSpace())
@@ -185,6 +181,7 @@ namespace ContextMenuX.Controls
                         }
                         if(ShellNewLockItem.IsLocked) this.SaveSorting();
                     }
+                    catch(Exception error) { AppMessageBox.Show("新建菜单未全部完成。请刷新核对，并查看操作历史。\r\n" + error.Message); }
                 }
             };
         }

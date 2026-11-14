@@ -42,32 +42,29 @@ namespace ContextMenuX.Controls
             if(!XmlDicHelper.FileExists(valueXN)) return;
             if(!XmlDicHelper.JudgeCulture(valueXN)) return;
             if(!XmlDicHelper.JudgeOSVersion(valueXN)) return;
-            using(RegistryKey key = RegistryEx.GetRegistryKey(regPath, true, true))
+            foreach(XmlNode xn in valueXN.ChildNodes)
             {
-                foreach(XmlNode xn in valueXN.ChildNodes)
+                if(xn is XmlComment) continue;
+                if(!XmlDicHelper.FileExists(xn)) continue;
+                if(!XmlDicHelper.JudgeCulture(xn)) continue;
+                if(!XmlDicHelper.JudgeOSVersion(xn)) continue;
+                foreach(XmlAttribute xa in xn.Attributes)
                 {
-                    if(xn is XmlComment) continue;
-                    if(!XmlDicHelper.FileExists(xn)) continue;
-                    if(!XmlDicHelper.JudgeCulture(xn)) continue;
-                    if(!XmlDicHelper.JudgeOSVersion(xn)) continue;
-                    foreach(XmlAttribute xa in xn.Attributes)
+                    switch(xn.Name)
                     {
-                        switch(xn.Name)
-                        {
-                            case "REG_SZ":
-                                key.SetValue(xa.Name, Environment.ExpandEnvironmentVariables(xa.Value), RegistryValueKind.String);
-                                break;
-                            case "REG_EXPAND_SZ":
-                                key.SetValue(xa.Name, xa.Value, RegistryValueKind.ExpandString);
-                                break;
-                            case "REG_BINARY":
-                                key.SetValue(xa.Name, XmlDicHelper.ConvertToBinary(xa.Value), RegistryValueKind.Binary);
-                                break;
-                            case "REG_DWORD":
-                                int num = xa.Value.ToLower().StartsWith("0x") ? 16 : 10;
-                                key.SetValue(xa.Name, Convert.ToInt32(xa.Value, num), RegistryValueKind.DWord);
-                                break;
-                        }
+                        case "REG_SZ":
+                            RegistryEx.SetValue(regPath, xa.Name, Environment.ExpandEnvironmentVariables(xa.Value), RegistryValueKind.String);
+                            break;
+                        case "REG_EXPAND_SZ":
+                            RegistryEx.SetValue(regPath, xa.Name, xa.Value, RegistryValueKind.ExpandString);
+                            break;
+                        case "REG_BINARY":
+                            RegistryEx.SetValue(regPath, xa.Name, XmlDicHelper.ConvertToBinary(xa.Value), RegistryValueKind.Binary);
+                            break;
+                        case "REG_DWORD":
+                            int num = xa.Value.ToLower().StartsWith("0x") ? 16 : 10;
+                            RegistryEx.SetValue(regPath, xa.Name, Convert.ToInt32(xa.Value, num), RegistryValueKind.DWord);
+                            break;
                     }
                 }
             }

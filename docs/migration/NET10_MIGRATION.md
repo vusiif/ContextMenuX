@@ -1,5 +1,11 @@
 # .NET 10 迁移结果
 
+> 2026-11-13：IE MenuExt 接入创建与撤销；子菜单加载自动补写已移除，增强 XML 显式写值接入历史。102 项 HKCU、33 项命令、17 项历史、33 页导航及 Debug/自包含发布通过。当前 285 文件（不计清单），DLL SHA256 `89632CB1953909ABEE751F2D993DCA364C750AC93EDA4D0A20A48CCFA7B1A408`。后续改动尚未提交，真实系统菜单/Win11/新版 VM 写入未验收，见 [最新交接](../audit/08_EXECUTION_BACKLOG.md)。
+
+> 2026-11-11 最新批次：OpenWith 和 ShellNew 创建已接入计划、完成记录与撤销；关联补写单独记录。90 项 HKCU、32 项命令、17 项历史及 33 页导航通过，Debug/自包含发布通过。285 文件（不计清单），当前 DLL SHA256 `EB60FE7838320E7E0A30C0DBD13774A4AB22EF13E9ECCFD5B6757C1BB9C29E0D`。改动尚未再次提交，详见 [最新交接](../audit/08_EXECUTION_BACKLOG.md)。以下记录与哈希保留历史含义。
+
+> 2026-11-11 最新：上阶段已提交推送 `a868de0`，随后新建 Shell 菜单接入计划及撤销（后续改动尚未提交）。75 项 HKCU、31 项命令、17 项历史、33 页导航通过；Debug/自包含发布通过。当前 DLL SHA256 `110A937928053ACD3FF2E7CE00886E2DC9DFC7B7A16BBA5D3B5DE3ADCAB79C19`，285 文件（不计清单）。见 [新建功能边界](../security/REGISTRY_CREATION_OPERATIONS.md) 与 [交接顶部](../audit/08_EXECUTION_BACKLOG.md)。真实 HKCR/Win11/新版 VM 写入未验收，以下旧哈希保留历史含义。
+
 > 2026-11-11：目录组和两处恢复默认已接入有边界的目录快照，WinX 删除取消问题已修复；27 项目录、35 项文件、31 项命令、15 项历史及 33 页导航通过。当前发布 DLL SHA256 为 `4D42DAF68BAB61B077518AB89A2C7444BA88B28899ECB82DC705379D3F715EB2`，目录仍为 `artifacts/ContextMenuX-10.0.0-win-x64/`。详见 [目录操作范围](../security/DIRECTORY_OPERATIONS.md) 与 [最新交接](../audit/08_EXECUTION_BACKLOG.md)；真实 VM 写入尚未验收。
 
 > 最新文件恢复批次：35 项文件、31 项命令、15 项注册表历史、33 页导航通过，Debug/自包含发布通过；当前 DLL SHA256 `EE53F039596336C887931A50490DE7728DB2C65F97ED90A212E23544516324DF`。详见 [文件恢复范围](../security/FILE_OPERATIONS.md) 和 [交接顶部](../audit/08_EXECUTION_BACKLOG.md)。下面旧哈希与测试归档保持历史含义，不能代替当前版本的 VM 写入验收。

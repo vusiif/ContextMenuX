@@ -11,6 +11,12 @@ namespace ContextMenuX.Controls
         public string RegPath { get; private set; }
         public override void Reset() { }
 
+        internal static string CreateRegistration(string appPath, string text, string command)
+        {
+            RegistryEx.CreateTree(appPath, RegistryTreeOperations.CreateOpenWithPlan(text, command));
+            return appPath + @"\shell\open\command";
+        }
+
         protected override bool RunDialog(IntPtr hwndOwner)
         {
             using(NewOpenWithForm frm = new NewOpenWithForm())
@@ -34,6 +40,12 @@ namespace ContextMenuX.Controls
             protected override void InitializeComponents()
             {
                 base.InitializeComponents();
+                var scope = new Label { AutoSize = true, Left = lblCommand.Left, Top = btnOK.Bottom + 12.DpiZoom(),
+                    MaximumSize = new System.Drawing.Size(ClientSize.Width - 40.DpiZoom(), 0),
+                    Text = "新项目写入当前用户 Classes；已有同名应用项不覆盖。可从操作历史撤销。" };
+                Controls.Add(scope);
+                ClientSize = new System.Drawing.Size(ClientSize.Width, scope.Bottom + 20.DpiZoom());
+                MinimumSize = Size;
                 btnBrowse.Click += (sender, e) => BrowseFile();
                 btnOK.Click += (sender, e) =>
                 {
@@ -63,8 +75,12 @@ namespace ContextMenuX.Controls
                             return;
                         }
                     }
-                    AddNewItem();
-                    this.DialogResult = DialogResult.OK;
+                    try
+                    {
+                        AddNewItem();
+                        this.DialogResult = DialogResult.OK;
+                    }
+                    catch(Exception error) { AppMessageBox.Show("新建打开方式未完成。\r\n" + error.Message); }
                 };
             }
 
@@ -84,15 +100,7 @@ namespace ContextMenuX.Controls
 
             private void AddNewItem()
             {
-                using(var key = RegistryEx.GetRegistryKey(AppRegPath, true, true))
-                {
-                    key.SetValue("FriendlyAppName", ItemText);
-                }
-                using(var cmdKey = RegistryEx.GetRegistryKey(CommandPath, true, true))
-                {
-                    cmdKey.SetValue("", ItemCommand);
-                    RegPath = cmdKey.Name;
-                }
+                RegPath = CreateRegistration(AppRegPath, ItemText, ItemCommand);
             }
         }
     }
