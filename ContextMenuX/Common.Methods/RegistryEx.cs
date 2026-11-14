@@ -84,6 +84,9 @@ namespace ContextMenuX.Methods
 
         public static void CreateIEMenu(string iePath, string text, string script) => Operations().CreateIEMenu(iePath, text, script);
 
+        public static bool IsShellExtensionVisible(string path, Guid guid) => Operations().IsShellExtensionVisible(path, guid);
+        public static void SetShellExtensionVisible(string path, string name, Guid guid, bool visible) => Operations().SetShellExtensionVisible(path, name, guid, visible);
+
         /// <summary>递归删除指定注册表项及所有子项</summary>
         /// <param name="regPath">注册表路径</param>
         /// <param name="throwOnMissingKey">找不到注册表项时是否抛出异常；其他失败始终抛出</param>

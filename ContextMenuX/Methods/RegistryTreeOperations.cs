@@ -67,7 +67,7 @@ namespace ContextMenuX.Methods
                 backup.Destination, backup.View, state, error, backup.SnapshotKind, backup.ValueName, backup.Tree.Values.Count > 0, relatedFiles);
         }
 
-        private string Transfer(string source, string destination, bool move, bool allowExistingEmpty = false)
+        private string Transfer(string source, string destination, bool move, bool allowExistingEmpty = false, Func<Tree, bool> expectedSource = null)
         {
             lock(Gate)
             {
@@ -102,6 +102,7 @@ namespace ContextMenuX.Methods
                         if(existing.ValueCount != 0 || existing.SubKeyCount != 0) throw new IOException("目标不是空注册表项，未覆盖。");
                 }
                 Tree tree = Capture(physicalSource);
+                if(expectedSource != null && !expectedSource(tree)) throw new IOException("源处理程序标识已变化，未移动或复制。");
                 Backup backup = new Backup { Operation = move ? "Move" : "Copy", Source = physicalSource,
                     Destination = physicalDestination, LogicalDestination = destination, DestinationExistedEmpty = destinationExisted,
                     LogicalSource = source, View = View, Tree = tree };
