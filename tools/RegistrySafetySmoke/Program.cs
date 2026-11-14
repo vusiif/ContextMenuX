@@ -122,6 +122,8 @@ internal static class Program
             CreationSafetySmoke.Run(Root, output, Check);
             RegistrationSafetySmoke.Run(Root, output, Check);
             LegacyMenuSafetySmoke.Run(Root, output, Check);
+            ShellNewConfigSmoke.Run(Root, Check);
+            EnhanceTreeSmoke.Run(Root, output, Check);
             CheckDisplayRefreshDoesNotWrite();
 
             File.WriteAllText(Path.Combine(output, "result.json"), JsonSerializer.Serialize(new { Success = true, Passed = passed, TestRoot = Root, BackupDirectory = operations.BackupDirectory }, new JsonSerializerOptions { WriteIndented = true }));

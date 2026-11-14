@@ -34,6 +34,10 @@ internal static class FileSmoke
         try
         {
             string file = Path.Combine(fixture, "中文 file.bin"), ini = Path.Combine(fixture, "desktop.ini");
+            bool aliasAction = false;
+            Reject<ArgumentException>(() => ops.Execute("Test.PathAlias", new[] { Path.Combine(fixture, "alias.bin.") }, () => aliasAction = true));
+            Reject<ArgumentException>(() => ops.Execute("Test.PathAlias", new[] { fixture + "/alias.bin " }, () => aliasAction = true));
+            Check(!aliasAction && !File.Exists(Path.Combine(fixture, "alias.bin")), "raw trailing-dot and space path aliases are refused before normalization or action");
             byte[] original = { 0, 1, 2, 255 };
             File.WriteAllBytes(file, original);
             File.WriteAllText(ini, "[LocalizedFileNames]\r\n中文 file.bin=Old\r\n", Encoding.Unicode);
@@ -192,6 +196,7 @@ internal static class FileSmoke
                 dialog.Close();
             }
             Check(hashes.All(pair => pair.Value == Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(pair.Key)))) , "viewing history leaves snapshots and receipts unchanged");
+            EnhanceScriptSmoke.Run(fixture, assembly, Check);
             File.WriteAllText(Path.Combine(output, "result.json"), JsonSerializer.Serialize(new { Success = true, Checks = checks, Fixture = fixture }, new JsonSerializerOptions { WriteIndented = true }));
             Console.WriteLine($"File safety OK: {checks} checks; only dedicated file fixtures were changed.");
         }

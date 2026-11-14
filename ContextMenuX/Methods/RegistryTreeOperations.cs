@@ -57,8 +57,14 @@ namespace ContextMenuX.Methods
                 catch(Exception exception) when(exception is IOException || exception is JsonException || exception is InvalidOperationException || exception is UnauthorizedAccessException)
                 { error = "状态文件无法读取：" + exception.Message; }
             }
+            string relatedFiles = null;
+            if(backup.SnapshotKind == "CreatedTree")
+            {
+                try { relatedFiles = ReadCreationReceipt(file, backup).RelatedFileBackup; }
+                catch(Exception) { /* An incomplete creation remains inspectable without a valid completion receipt. */ }
+            }
             return new RegistryBackupInfo(file, backup.CreatedUtc, backup.Operation, backup.Source,
-                backup.Destination, backup.View, state, error, backup.SnapshotKind, backup.ValueName, backup.Tree.Values.Count > 0);
+                backup.Destination, backup.View, state, error, backup.SnapshotKind, backup.ValueName, backup.Tree.Values.Count > 0, relatedFiles);
         }
 
         private string Transfer(string source, string destination, bool move, bool allowExistingEmpty = false)
@@ -434,6 +440,7 @@ namespace ContextMenuX.Methods
             public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
             public RegistryView View { get; set; }
             public Tree Tree { get; set; }
+            public string RelatedFileBackup { get; set; }
         }
         public sealed class Tree
         {
@@ -462,12 +469,14 @@ namespace ContextMenuX.Methods
         public string SnapshotKind { get; }
         public string ValueName { get; }
         public bool HasOriginalValue { get; }
+        public string RelatedFileBackup { get; }
         internal RegistryBackupInfo(string file, DateTime createdUtc, string operation, string source,
-            string destination, RegistryView view, string state, string error, string snapshotKind, string valueName, bool hasOriginalValue)
+            string destination, RegistryView view, string state, string error, string snapshotKind, string valueName, bool hasOriginalValue, string relatedFileBackup)
         {
             FilePath = file; CreatedUtc = createdUtc; Operation = operation; Source = source;
             Destination = destination; View = view; State = state; Error = error;
             SnapshotKind = snapshotKind; ValueName = valueName; HasOriginalValue = hasOriginalValue;
+            RelatedFileBackup = relatedFileBackup;
         }
     }
 

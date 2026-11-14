@@ -80,6 +80,8 @@ namespace ContextMenuX.Methods
 
         public static string CreateTree(string regPath, RegistryTreeOperations.Tree plan) => Operations().CreateTree(regPath, plan);
 
+        internal static string CreateTree(string regPath, RegistryTreeOperations.Tree plan, Func<string> prepareFiles) => Operations().CreateTree(regPath, plan, prepareFiles);
+
         public static void CreateIEMenu(string iePath, string text, string script) => Operations().CreateIEMenu(iePath, text, script);
 
         /// <summary>递归删除指定注册表项及所有子项</summary>

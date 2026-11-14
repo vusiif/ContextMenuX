@@ -3,9 +3,7 @@ using ContextMenuX.Controls.Interfaces;
 using Microsoft.Win32;
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
-using System.Text;
 using System.Xml;
 
 namespace ContextMenuX.Controls
@@ -25,7 +23,7 @@ namespace ContextMenuX.Controls
             }
             set
             {
-                if(value) WriteSubKeysValue(ItemXE, RegPath);
+                if(value) EnhanceMenuPlan.Build(ItemXE).Create(RegPath);
                 else RegistryEx.DeleteKeyTree(RegPath);
             }
         }
@@ -36,132 +34,6 @@ namespace ContextMenuX.Controls
             this.Indent();
         }
 
-        private static void WriteAttributesValue(XmlNode valueXN, string regPath)
-        {
-            if(valueXN == null) return;
-            if(!XmlDicHelper.FileExists(valueXN)) return;
-            if(!XmlDicHelper.JudgeCulture(valueXN)) return;
-            if(!XmlDicHelper.JudgeOSVersion(valueXN)) return;
-            foreach(XmlNode xn in valueXN.ChildNodes)
-            {
-                if(xn is XmlComment) continue;
-                if(!XmlDicHelper.FileExists(xn)) continue;
-                if(!XmlDicHelper.JudgeCulture(xn)) continue;
-                if(!XmlDicHelper.JudgeOSVersion(xn)) continue;
-                foreach(XmlAttribute xa in xn.Attributes)
-                {
-                    switch(xn.Name)
-                    {
-                        case "REG_SZ":
-                            RegistryEx.SetValue(regPath, xa.Name, Environment.ExpandEnvironmentVariables(xa.Value), RegistryValueKind.String);
-                            break;
-                        case "REG_EXPAND_SZ":
-                            RegistryEx.SetValue(regPath, xa.Name, xa.Value, RegistryValueKind.ExpandString);
-                            break;
-                        case "REG_BINARY":
-                            RegistryEx.SetValue(regPath, xa.Name, XmlDicHelper.ConvertToBinary(xa.Value), RegistryValueKind.Binary);
-                            break;
-                        case "REG_DWORD":
-                            int num = xa.Value.ToLower().StartsWith("0x") ? 16 : 10;
-                            RegistryEx.SetValue(regPath, xa.Name, Convert.ToInt32(xa.Value, num), RegistryValueKind.DWord);
-                            break;
-                    }
-                }
-            }
-        }
-
-        private static void WriteSubKeysValue(XmlNode keyXN, string regPath)
-        {
-            if(keyXN == null) return;
-            if(!XmlDicHelper.FileExists(keyXN)) return;
-            if(!XmlDicHelper.JudgeCulture(keyXN)) return;
-            if(!XmlDicHelper.JudgeOSVersion(keyXN)) return;
-            string defaultValue = ((XmlElement)keyXN).GetAttribute("Default");
-            if(!defaultValue.IsNullOrWhiteSpace())
-            {
-                defaultValue = Environment.ExpandEnvironmentVariables(defaultValue);
-                RegistryEx.SetValue(regPath, "", defaultValue);
-            }
-            else if(keyXN.Name == "Command")
-            {
-                //按照规则Command节点无默认值则创建文件
-                WriteCommandValue(keyXN, regPath);
-            }
-            WriteAttributesValue(keyXN.SelectSingleNode("Value"), regPath);
-
-            XmlNode subKeyXN = keyXN.SelectSingleNode("SubKey");
-            if(subKeyXN != null)
-            {
-                foreach(XmlNode xn in subKeyXN.ChildNodes)
-                {
-                    if(xn is XmlComment) continue;
-                    WriteSubKeysValue(xn, $@"{regPath}\{xn.Name}");
-                }
-            }
-        }
-
-        private static void WriteCommandValue(XmlNode cmdXE, string regPath)
-        {
-            XmlElement fnXE = (XmlElement)cmdXE.SelectSingleNode("FileName");
-            XmlElement argXE = (XmlElement)cmdXE.SelectSingleNode("Arguments");
-            XmlElement seXE = (XmlElement)cmdXE.SelectSingleNode("ShellExecute");
-
-            string command;
-            string fileName = fnXE?.InnerText.Trim();
-            string arguments = argXE?.InnerText.Trim();
-            if(string.IsNullOrEmpty(fileName)) fileName = CreateCommandFile(fnXE);
-            if(string.IsNullOrEmpty(arguments)) arguments = CreateCommandFile(argXE);
-            fileName = Environment.ExpandEnvironmentVariables(fileName);
-            arguments = Environment.ExpandEnvironmentVariables(arguments);
-            string prefix = argXE?.GetAttribute("Prefix");//参数前缀
-            string suffix = argXE?.GetAttribute("Suffix");//参数后缀
-            arguments = prefix + arguments + suffix;
-            if(seXE != null)
-            {
-                string verb = seXE.HasAttribute("Verb") ? seXE.GetAttribute("Verb") : "open";
-                int windowStyle = seXE.HasAttribute("WindowStyle") ? Convert.ToInt32(seXE.GetAttribute("WindowStyle")) : 1;
-                string directory = Environment.ExpandEnvironmentVariables(seXE.GetAttribute("Directory"));
-                command = ShellExecuteDialog.GetCommand(fileName, arguments, verb, windowStyle, directory);
-            }
-            else
-            {
-                command = fileName;
-                if(arguments != string.Empty) command += $" {arguments}";
-            }
-            RegistryEx.SetValue(regPath, "", command);
-        }
-
-        private static string CreateCommandFile(XmlNode xe)
-        {
-            string path = string.Empty;
-            if(xe == null) return path;
-            foreach(XmlElement cfXE in xe.SelectNodes("CreateFile"))
-            {
-                if(!XmlDicHelper.FileExists(cfXE)) continue;
-                if(!XmlDicHelper.JudgeCulture(cfXE)) continue;
-                if(!XmlDicHelper.JudgeOSVersion(cfXE)) continue;
-                string fileName = cfXE.GetAttribute("FileName");
-                string content = cfXE.GetAttribute("Content");
-                string extension = Path.GetExtension(fileName).ToLower();
-                string filePath = $@"{AppConfig.ProgramsDir}\{fileName}";
-                if(path == string.Empty) path = filePath;
-                Encoding encoding;
-                switch(extension)
-                {
-                    case ".bat":
-                    case ".cmd":
-                        encoding = Encoding.Default;
-                        break;
-                    default:
-                        encoding = Encoding.Unicode;
-                        break;
-                }
-                File.Delete(filePath);
-                File.WriteAllText(filePath, content, encoding);
-
-            }
-            return path;
-        }
     }
 
     sealed class EnhanceShellExItem : FoldSubItem, IChkVisibleItem

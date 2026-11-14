@@ -93,7 +93,8 @@ internal static class HistorySmoke
                     File.WriteAllText(target + ".sha256", Convert.ToHexString(SHA256.HashData(bytes)));
                 }
                 Save(file, plan);
-                if(completed) Save(file + ".created.json", new RegistryTreeOperations.Backup { Source = plan.Source, View = plan.View, Tree = plan.Tree });
+                if(completed) Save(file + ".created.json", new RegistryTreeOperations.Backup { Source = plan.Source, View = plan.View, Tree = plan.Tree,
+                    RelatedFileBackup = Path.Combine(fixture, "related-fixture.files.json") });
                 return file;
             }
             string createdMenu = CreateMenuRecord("00-created-completed", true);
@@ -132,6 +133,9 @@ internal static class HistorySmoke
                 Check(restore.Enabled && !original.Enabled, "creation without a completion receipt only allows a plan data copy");
                 Select(createdMenu);
                 Check(original.Enabled && original.Text.Contains("撤销新建"), "verified creation record exposes explicit undo action");
+                var details = (TextBox)type.GetField("details", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
+                Check(details.Text.Contains("关联文件快照") && details.Text.Contains("不会自动恢复文件")
+                    && !File.Exists(RegistryTreeOperations.InspectBackup(createdMenu).RelatedFileBackup), "linked file snapshot is displayed as separate recovery guidance without opening or creating it");
                 if(renderDirectory != null)
                 {
                     Directory.CreateDirectory(renderDirectory);

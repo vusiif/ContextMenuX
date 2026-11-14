@@ -210,11 +210,10 @@ namespace ContextMenuX.Methods
         {
             if(string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path) || path.StartsWith(@"\\", StringComparison.Ordinal)
                 || path.IndexOf(':', 2) >= 0) throw new ArgumentException("需要本地绝对路径，不接受网络、设备路径或备用数据流。");
-            string full = Path.GetFullPath(path);
-            string relative = full.Substring(Path.GetPathRoot(full).Length);
-            if(relative.Split('\\').Any(part => part.EndsWith(" ", StringComparison.Ordinal) || part.EndsWith(".", StringComparison.Ordinal)))
+            string relative = path.Substring(Path.GetPathRoot(path).Length);
+            if(relative.Split(new[] { '\\', '/' }).Any(part => part.EndsWith(" ", StringComparison.Ordinal) || part.EndsWith(".", StringComparison.Ordinal)))
                 throw new ArgumentException("拒绝含末尾空格或句点的路径段，避免 Windows 路径别名越过边界。");
-            return full;
+            return Path.GetFullPath(path);
         }
         static void CheckSafePath(string path)
         {

@@ -156,7 +156,7 @@ namespace ContextMenuX.Methods
             return name;
         }
 
-        static Value EncodeValue(string name, object data, RegistryValueKind kind)
+        internal static Value EncodeValue(string name, object data, RegistryValueKind kind)
         {
             if(data == null) throw new ArgumentNullException(nameof(data));
             if(kind == RegistryValueKind.Unknown)

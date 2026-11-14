@@ -57,18 +57,22 @@ internal static class LegacyMenuSafetySmoke
         }
 
         Type enhance = assembly.GetType("ContextMenuX.Controls.EnhanceShellItem", true)!;
-        MethodInfo write = enhance.GetMethod("WriteAttributesValue", BindingFlags.NonPublic | BindingFlags.Static)!;
         var xml = new XmlDocument();
-        xml.LoadXml("<Value><REG_SZ Text='%WINDIR%'/><REG_EXPAND_SZ Raw='%WINDIR%'/><REG_DWORD Number='0x10'/></Value>");
+        xml.LoadXml("<Menu><Value><REG_SZ Text='%WINDIR%'/><REG_EXPAND_SZ Raw='%WINDIR%'/><REG_DWORD Number='0x10'/></Value></Menu>");
         string enhanced = root + @"\Enhanced";
-        write.Invoke(null, new object[] { xml.DocumentElement!, enhanced });
+        using(var control = (Control)Activator.CreateInstance(enhance, true)!)
+        {
+            enhance.GetProperty("RegPath")!.SetValue(control, enhanced);
+            enhance.GetProperty("ItemXE")!.SetValue(control, xml.DocumentElement);
+            enhance.GetProperty("ItemVisible")!.SetValue(control, true);
+        }
         using(var key = RegistryEx.GetRegistryKey(enhanced))
             check((string?)key.GetValue("Text") == Environment.ExpandEnvironmentVariables("%WINDIR%") && (int?)key.GetValue("Number") == 16
                 && (string?)key.GetValue("Raw", null, RegistryValueOptions.DoNotExpandEnvironmentNames) == "%WINDIR%"
                 && key.GetValueKind("Raw") == RegistryValueKind.ExpandString, "Enhanced XML values retain expansion rules and registry kinds");
         string[] changes = Directory.GetFiles(backups, "*.registry.json").Where(file => RegistryTreeOperations.InspectBackup(file).Source == enhanced).ToArray();
-        check(changes.Length == 3 && changes.All(file => RegistryTreeOperations.InspectBackup(file).SnapshotKind == "Value"), "Each enhanced XML value has a guarded history record");
-        foreach(string file in changes) new RegistryTreeOperations(backups).RestoreValue(file);
-        using(var key = RegistryEx.GetRegistryKey(enhanced)) check(key.ValueCount == 0, "Enhanced XML value records restore individually");
+        check(changes.Length == 1 && RegistryTreeOperations.InspectBackup(changes[0]).SnapshotKind == "CreatedTree", "Enhanced XML values share a complete tree creation record");
+        new RegistryTreeOperations(backups).UndoCreation(changes[0]);
+        using(var key = RegistryEx.GetRegistryKey(enhanced)) check(key == null, "Enhanced XML tree creation is undone as a unit");
     }
 }

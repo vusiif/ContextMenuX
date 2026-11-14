@@ -203,25 +203,15 @@ namespace ContextMenuX.Controls
                 if(DefaultBeforeSeparator) return true;
                 else return Registry.GetValue($@"{RegPath}\Config", "BeforeSeparator", null) != null;
             }
-            set
-            {
-                if(value)
-                {
-                    RegistryEx.SetValue($@"{RegPath}\Config", "BeforeSeparator", "");
-                }
-                else
-                {
-                    using(RegistryKey snkey = RegistryEx.GetRegistryKey(RegPath, true))
-                    using(RegistryKey ckey = snkey.OpenSubKey("Config", true))
-                    {
-                        ckey.DeleteValue("BeforeSeparator");
-                        if(ckey.GetValueNames().Length == 0 && ckey.GetSubKeyNames().Length == 0)
-                        {
-                            snkey.DeleteSubKey("Config");
-                        }
-                    }
-                }
-            }
+            set => SetBeforeSeparator(RegPath, value);
+        }
+
+        internal static void SetBeforeSeparator(string regPath, bool value)
+        {
+            string configPath = $@"{regPath}\Config";
+            if(value) RegistryEx.SetValue(configPath, "BeforeSeparator", "");
+            else RegistryEx.DeleteValue(configPath, "BeforeSeparator");
+            // Keep the key so restoring the recorded value never requires recreating its parent.
         }
 
         public ShellNewList Owner { get; private set; }

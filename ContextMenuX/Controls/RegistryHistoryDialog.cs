@@ -123,6 +123,8 @@ namespace ContextMenuX.Controls
                 + (info.SnapshotKind == "CreatedTree" ? "\r\n创建前：目标不存在。撤销将删除未被改变的新菜单；复制到新位置使用创建计划中的数据。"
                     + "\r\n自动撤销还需要校验创建完成记录及当前数据/权限。" : "")
                 + "\r\n数据与 SHA256 校验通过；状态文件不包含在此校验中。"
+                + (string.IsNullOrEmpty(info.RelatedFileBackup) ? "" : "\r\n关联文件快照（独立校验和恢复）：" + info.RelatedFileBackup
+                    + "\r\n请先撤销注册表菜单，再从文件历史核对恢复脚本。撤销菜单不会自动恢复文件。")
                 + (string.IsNullOrEmpty(info.Error) ? "" : "\r\n记录的错误：" + info.Error);
         }
 
@@ -145,6 +147,7 @@ namespace ContextMenuX.Controls
                 }
                 string condition = info.SnapshotKind == "CreatedTree" && original
                     ? "将删除此记录创建的新菜单；要求数据和权限仍匹配创建完成记录。撤销删除会另存数据快照。"
+                        + (string.IsNullOrEmpty(info.RelatedFileBackup) ? "" : "\r\n关联脚本不会自动恢复，请随后在文件历史中单独核对恢复。")
                     : info.SnapshotKind == "Value" && original
                     ? "只还原这个值，要求当前值仍匹配此操作的保存结果；其他值和键保持不变。"
                     : "目标项必须不存在，不覆盖已有数据。";

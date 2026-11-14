@@ -91,7 +91,9 @@ namespace ContextMenuX.Methods
         }
 
         /// <summary>Creates an absent key from a checked plan. New HKCR menus explicitly use the current-user classes hive.</summary>
-        public string CreateTree(string path, Tree plan)
+        public string CreateTree(string path, Tree plan) => CreateTree(path, plan, null);
+
+        internal string CreateTree(string path, Tree plan, Func<string> prepareFiles)
         {
             lock(Gate)
             {
@@ -104,19 +106,23 @@ namespace ContextMenuX.Methods
                 Tree desired = CanonicalCreationTree(plan);
                 string file = SaveBackup(new Backup { SchemaVersion = 3, SnapshotKind = "CreatedTree", Operation = "CreateTree",
                     Source = physical, LogicalSource = path, View = View, Tree = desired, KeyExistedBefore = false });
+                string relatedFiles = null;
                 try
                 {
                     if(Exists(path)) throw new IOException("新菜单目标在准备后被创建，未覆盖。");
+                    relatedFiles = prepareFiles?.Invoke();
+                    if(Exists(path)) throw new IOException("新菜单目标在文件准备后已存在，未覆盖。");
                     using(var key = CreateNew(physical)) WriteTree(key, desired);
                     Tree actual = Capture(physical);
                     if(!SameData(desired, actual)) throw new IOException("新菜单数据校验失败。");
                     if(Parse(path).Hive == RegistryHive.ClassesRoot && ResolveSource(path) != physical)
                         throw new IOException("HKCR 来源在创建时变化，请核对现场。");
-                    SaveCreationReceipt(file, new Backup { Source = physical, View = View, Tree = actual, Operation = "CreatedState" });
+                    SaveCreationReceipt(file, new Backup { Source = physical, View = View, Tree = actual, Operation = "CreatedState", RelatedFileBackup = relatedFiles });
                     SaveState(file, "Completed", null);
                     return file;
                 }
-                catch(Exception error) { throw Failure(file, error); }
+                catch(Exception error) { throw Failure(file, relatedFiles == null ? error
+                    : new IOException("关联文件快照需单独核对/恢复：" + relatedFiles + "\r\n" + error.Message, error)); }
             }
         }
 
