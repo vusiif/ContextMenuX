@@ -2,7 +2,55 @@
 
 提交说明：用户已授权先提交并推送当前源码、测试工具和项目文档，再继续实现。下文“未提交”描述保留其记录时点含义，当前 Git 状态以实际提交历史为准。`.sandbox-test/`、bin/obj、artifacts 和本机快照结果不纳入提交。
 
-## 当前状态（2026-11-13，提交增强计划，修复增强 ShellEx 开关）
+## 当前状态（2026-12-11，审查结论复核与修复）
+
+修复 Debug 文本编码溢出、子列表空悬停状态、INI 数值下界错误和详编加载时写回。菜单规则改用内置字典与本地 `Dictionaries/User` 规则，旧远端规则缓存仅留在磁盘。在线更新只刷新显示语言，语言文件校验后原子替换。
+
+新生成的 ShellExecute 命令和应用重启使用随包启动器，增强菜单生成命令时引用程序和脚本路径。已有 ShellExecute 注册表项仍沿用原命令。图标提取按资源加载，移除未调用的下载弹窗与注册表接管工具，收紧外部程序、网址和拖放入口，并修复注册表快照状态替换重试及确认过的列表、绘图和窗体生命周期问题。
+
+Debug 和 Release 解决方案均通过重建，各有两条既有弃用警告（`SYSLIB0001`、`SYSLIB0014`）。两种配置分别通过 151 项注册表检查及 33 项命令、44 项文件、27 项目录、18 项历史和 33 页导航与刷新。注册表临时根均独立核实已删除。新增检查验证 INI 值加载保持文件内容、显式编辑可写回、移除悬停行会重置状态栏。
+
+Win10 22H2 主机上的 x64 自包含便携发布通过，共 290 文件，包内 `ContextMenuX.ShellLauncher.exe` 实际调用 ShellExecute 并返回测试回执。保留既有 `dist` 和历史测试结果。构建、运行和发布回执见 [本轮验证目录](../../.sandbox-test/fix-20261211-0638bec8/)。干净机启动、真实 Explorer 菜单/UAC/实际应用重启以及在线源仍待实机验收。跨文件与注册表的失败恢复按既有独立快照语义处理。
+
+## 上一批状态（2026-12-11，Swarm 多维项目审查）
+
+基于 HEAD `f20eb1a` 与当前工作区未提交改动，通过 Swarm（`arch-ui-reviewer`、`security-ops-reviewer`、`qa-build-reviewer`）结合 `agent-skills` 五维审查与安全规范完成全项目只读审查与验证，完整报告见 [09_SWARM_PROJECT_REVIEW.md](09_SWARM_PROJECT_REVIEW.md)。仓库代码尚未修改。
+
+当时的验证结论为 Debug 与 Release 构建均通过（`0 错误`、`2 警告`）。Release 下 `MigrationSmoke` 两进程拆分及 `RegistrySafetySmoke`（重跑 151 项）通过。首次 `RegistrySafetySmoke` 在 `RegistryTreeOperations.cs:249` 的状态文件替换处遇到 `UnauthorizedAccessException`，原因未确认。Debug 下两种冒烟工具均在 `EncodingType.cs:54` 触发 `OverflowException`。
+
+阻断项（Critical）与优先处理顺序：
+1. 修复 `EncodingType.cs:54` Debug `OverflowException`（使用 `unchecked` 或掩码位检测），并修复未提交改动引发的 `SubItemsForm.cs:31` `HoveredItem == null` 空引用回归。
+2. 切断或签名校验 `Updater.PeriodicUpdate` 远端未认证字典覆盖 `EnhanceMenusDic.xml` → `EnhanceMenuPlan` 的管理员脚本执行链，并移除/加固 `SingleInstance.Restart`（`.vbs`）、`ShellExecuteDialog.GetCommand`（`mshta`）及 `EnhanceMenuPlan.BuildCommand` 的未引号/注入路径。
+3. 修复 `DetailedEditList.cs:123`（`MinValue = maxValue`）、`RuleItem.cs:260-274,409-423`（构造期即触发写回注册表/INI）及 `DownloadDialog.cs:68-97`（提前释放 `UAWebClient` 且忽略失败/取消）。
+4. 随后处理 Required 项：`ResourceIcon.GetIcon` 改用 `LoadLibraryEx(..., LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE)`、`RegTrustedInstaller` 句柄泄漏与权限恢复、`ExternalProgram` / `ObjectPath` 边界、GDI 资源泄漏、`RegistryTreeOperations.SaveState` 原子重命名短重试，以及清理工作区无关产物（`dist/`、`.sandbox-test/`、`docs/debug.log`、`Update.ini`）。
+
+## 上一批状态（2026-12-02，页面切换性能）
+
+消除程序跳转时对目标页的重复加载，合并页面重建的布局更新。列表只由一个尺寸事件调整现有行，移除时解除行事件并清掉悬停引用，排序不再拆卸并重新添加控件。刷新仍重新读取当前数据。
+
+可见窗体的侧栏路径用旧 `dist` DLL 与新构建对比，同轮 33 页含绘制的中位耗时约 118 → 113 毫秒，另一次旧包中位为 135 毫秒。详细编辑约 1.06 秒，增强菜单约 0.73 秒，重页面同步加载仍待优化。原始记录位于 `.sandbox-test/results/navigation-performance/`。测量可用 `CONTEXTMENUX_NAV_TIMINGS=sidebar` 配合 `MigrationSmoke --navigation`，同组直接改变侧栏选中项，跨组使用程序跳转。
+
+33 页导航和刷新、33 项命令、44 项文件、27 项目录及 18 项历史检查通过。导航前后的六处注册表样本、四条快捷方式一致，查看了 WinX 控件渲染。更新 `dist` 的程序 DLL 和 PDB，保留已有字典及语言文件的本地变化。285 项文件校验通过，发布 DLL SHA-256 为 `A73BBC3F54118E195E4F7924D0B5C8BD36D246935100048472D3F1982E76152F`。源码和测试改动尚未提交。
+
+## 上一批状态（2026-12-02，标准 Windows 10 验收）
+
+用户已确定 10.0 只面向 Windows 10 x64。Windows 11 的兼容性、现代菜单识别和验收均移出发版要求。剩余实机验收集中在 Win10 的真实菜单、权限失败和当前包干净启动。
+
+源码基线为已同步的 `f20eb1a`。Windows 10 Pro for Workstations 22H2（19045.6466）上增加并运行了 `RegistrySafetySmoke` 的 `--classes-view` 验收。通过 151 项注册表检查，其中 11 项覆盖 64 位 HKCR 合并视图和当前用户 Classes 的对应关系、实际 ShellItem 启禁、移动、编辑冲突、删除、恢复和撤销。只用未关联到文件类型的临时 GUID 测试类和专用 HKCU 树，两轮测试根均独立核实已清理。
+
+本机复测通过 44 项文件、27 项目录、33 项命令、18 项历史及 33 页导航和刷新。导航保持六处注册表样本和四个快捷方式不变。导航与文件/目录检查放在同一进程时会因静态配置路径导致 WinX 测试失败，单独进程复验通过。现有便携包 285 项文件 SHA-256 校验通过，DLL 与 win-x64 构建产物一致。回执在 `.sandbox-test/results/registry-classes-win10-final/acceptance.json`。
+
+本批只新增测试与执行记录。真实 Explorer 菜单呈现、权限不足和 UAC 取消的系统验收、当前包无运行时启动以及 Windows 11 仍待验证。现有 Tiny10 人工启动记录仅适用此前测试的包。
+
+复测时目录和导航使用不同进程，避免共享静态配置路径。输出目录应为本次测试专用目录。
+
+```powershell
+dotnet run --project tools/RegistrySafetySmoke/RegistrySafetySmoke.csproj -c Release -- .sandbox-test/results/registry-classes-retest --classes-view
+dotnet run --project tools/MigrationSmoke/MigrationSmoke.csproj -c Release -- --commands --files --directories --history
+dotnet run --project tools/MigrationSmoke/MigrationSmoke.csproj -c Release -- --navigation
+```
+
+## 上一批状态（2026-11-13，提交增强计划，修复增强 ShellEx 开关）
 
 按用户要求先本地提交 `6a444189b50f5d8f3564122c584599a4bbecfd2e`（`feat: plan enhanced menu trees with linked script recovery`）：22 文件、506 行新增/167 行删除，暂存与 diff 检查通过，未包含测试/发布产物。本次未推送；最后经工具核对的已推送提交为 `a868de0`。下面 ShellEx 改动为提交后继续开发，尚未再次提交。
 

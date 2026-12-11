@@ -65,11 +65,11 @@ namespace ContextMenuX.Controls
             cmbUpdate.AutosizeDropDownWidth();
             cmbRepo.AutosizeDropDownWidth();
 
-            btnUpdate.MouseDown += (sender, e) =>
+            btnUpdate.MouseDown += async (sender, e) =>
             {
-                this.Cursor = Cursors.WaitCursor;
-                Updater.Update(true);
-                this.Cursor = Cursors.Default;
+                btnUpdate.Enabled = false;
+                try { await Updater.UpdateAsync(true); }
+                finally { if(!btnUpdate.IsDisposed) btnUpdate.Enabled = true; }
             };
             btnConfigDir.MouseDown += (sender, e) => ExternalProgram.OpenDirectory(AppConfig.ConfigDir);
             btnBackupDir.MouseDown += (sender, e) =>

@@ -1,6 +1,7 @@
 ﻿using ContextMenuX.Methods;
 using Microsoft.Win32;
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -26,36 +27,53 @@ namespace ContextMenuX.Methods
             fullPath = null;
             if(fileName.IsNullOrWhiteSpace()) return false;
 
-            foreach(string name in new[] { fileName, $"{fileName}.exe" })
+            string expanded = Environment.ExpandEnvironmentVariables(fileName);
+            foreach(string name in new[] { expanded, $"{expanded}.exe" })
             {
-                //右键菜单仅支持%SystemRoot%\System32和%SystemRoot%两个环境变量，不考虑其他系统环境变量和用户环境变量，和Win+R命令有区别
-                foreach(string dir in new[] { "", @"%SystemRoot%\System32\", @"%SystemRoot%\" })
+                if(Path.IsPathFullyQualified(name))
                 {
-                    if(dir != "" && (name.Contains('\\') || name.Contains(':'))) return false;
-                    fullPath = Environment.ExpandEnvironmentVariables($@"{dir}{name}");
-                    if(File.Exists(fullPath)) return true;
+                    if(File.Exists(name)) { fullPath = name; return true; }
+                    continue;
                 }
 
-                fullPath = Registry.GetValue($@"{RegAppPath}\{name}", "", null)?.ToString();
-                if(File.Exists(fullPath)) return true;
+                if(name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) continue;
+                foreach(string dir in new[] { Environment.SystemDirectory, Environment.GetFolderPath(Environment.SpecialFolder.Windows) })
+                {
+                    string candidate = Path.Combine(dir, name);
+                    if(File.Exists(candidate)) { fullPath = candidate; return true; }
+                }
+
+                if(Registry.GetValue($@"{RegAppPath}\{name}", "", null) is string registered &&
+                    Path.IsPathFullyQualified(registered) && File.Exists(registered))
+                {
+                    fullPath = registered;
+                    return true;
+                }
             }
-            fullPath = null;
             return false;
         }
 
 
-        public static readonly Dictionary<string, string> FilePathDic = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        public static readonly ConcurrentDictionary<string, string> FilePathDic = new ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         /// <summary>从包含现有文件路径的命令语句中提取文件路径</summary>
         /// <param name="command">命令语句</param>
         /// <returns>成功提取返回现有文件路径，否则返回值为null</returns>
         public static string ExtractFilePath(string command)
         {
             if(command.IsNullOrWhiteSpace()) return null;
-            if(FilePathDic.ContainsKey(command)) return FilePathDic[command];
+            if(FilePathDic.TryGetValue(command, out string cached)) return cached;
             else
             {
                 string filePath = null;
-                string partCmd = Environment.ExpandEnvironmentVariables(command).Replace(@"\\", @"\");
+                string partCmd = Environment.ExpandEnvironmentVariables(command);
+                if(CommandTemplate.TrySplit(partCmd, out string executable, out string encoded) &&
+                    string.Equals(Path.GetFileName(executable), ShellCommand.LauncherFileName, StringComparison.OrdinalIgnoreCase) &&
+                    ShellCommand.TryDecodeTemplate(encoded, out ShellCommand shellCommand))
+                {
+                    GetFullFilePath(shellCommand.FileName, out filePath);
+                    FilePathDic.TryAdd(command, filePath);
+                    return filePath;
+                }
                 if(partCmd.StartsWith(ShellExecuteCommand, StringComparison.OrdinalIgnoreCase))
                 {
                     partCmd = partCmd.Substring(ShellExecuteCommand.Length);
@@ -65,7 +83,7 @@ namespace ContextMenuX.Methods
                         string fileName = arr[0];
                         if(GetFullFilePath(fileName, out filePath))
                         {
-                            FilePathDic.Add(command, filePath);
+                            FilePathDic.TryAdd(command, filePath);
                             return filePath;
                         }
                         if(arr.Length > 1)
@@ -78,7 +96,7 @@ namespace ContextMenuX.Methods
                 }
 
                 string[] strs = Array.FindAll(partCmd.Split(IllegalChars), str
-                    => IgnoreCommandParts.Any(part => !part.Equals(str.Trim()))).Reverse().ToArray();
+                    => !IgnoreCommandParts.Contains(str.Trim(), StringComparer.OrdinalIgnoreCase)).Reverse().ToArray();
 
                 foreach(string str1 in strs)
                 {
@@ -106,7 +124,7 @@ namespace ContextMenuX.Methods
                         {
                             if(GetFullFilePath(path, out filePath))
                             {
-                                FilePathDic.Add(command, filePath);
+                                FilePathDic.TryAdd(command, filePath);
                                 return filePath;
                             }
                         }
@@ -115,7 +133,7 @@ namespace ContextMenuX.Methods
                     }
                     while(index != -1);
                 }
-                FilePathDic.Add(command, null);
+                FilePathDic.TryAdd(command, null);
                 return null;
             }
         }
@@ -142,7 +160,7 @@ namespace ContextMenuX.Methods
                 case PathType.Directory:
                     return Directory.Exists(path);
                 case PathType.Registry:
-                    return RegistryEx.GetRegistryKey(path) != null;
+                    using(var key = RegistryEx.GetRegistryKey(path)) return key != null;
                 default:
                     return false;
             }

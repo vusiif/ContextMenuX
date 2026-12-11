@@ -26,6 +26,37 @@ namespace ContextMenuX.Controls
 
         public bool RestartExplorer { get; set; }
 
+        protected void BindNumberEditor(NumericUpDown editor, int minimum, int maximum,
+            int initialValue, int defaultValue, Action<int> writeValue)
+        {
+            int displayValue = Math.Clamp(initialValue, minimum, maximum);
+            editor.Maximum = maximum;
+            editor.Minimum = minimum;
+            editor.Value = displayValue;
+
+            var regular = new Font(this.Font.FontFamily, this.Font.Size + 3F, FontStyle.Regular);
+            var bold = new Font(this.Font.FontFamily, this.Font.Size + 3F, FontStyle.Bold);
+            editor.Disposed += (sender, e) =>
+            {
+                regular.Dispose();
+                bold.Dispose();
+            };
+
+            void UpdateStyle()
+            {
+                bool isDefault = editor.Value == defaultValue;
+                editor.ForeColor = isDefault ? Color.FromArgb(0, 138, 217) : Color.Black;
+                editor.Font = isDefault ? bold : regular;
+            }
+
+            UpdateStyle();
+            editor.ValueChanged += (sender, e) =>
+            {
+                UpdateStyle();
+                writeValue((int)editor.Value);
+            };
+        }
+
         public string SearchText
         {
             get
@@ -254,24 +285,7 @@ namespace ContextMenuX.Controls
             TsiRegLocation = new RegLocationMenuItem(this);
             this.ContextMenuStrip.Items.AddRange(new ToolStripItem[] { new ToolStripSeparator(), TsiRegLocation });
             this.Rule = rule;
-            NudValue.Maximum = rule.MaxValue;
-            NudValue.Minimum = rule.MinValue;
-            NudValue.Font = new Font(this.Font.FontFamily, this.Font.Size + 3F);
-            NudValue.ValueChanged += (sender, e) =>
-            {
-                if(NudValue.Value == Rule.DefaultValue)
-                {
-                    NudValue.ForeColor = Color.FromArgb(0, 138, 217);
-                    NudValue.Font = new Font(NudValue.Font, FontStyle.Bold);
-                }
-                else
-                {
-                    NudValue.ForeColor = Color.Black;
-                    NudValue.Font = new Font(NudValue.Font, FontStyle.Regular);
-                }
-                this.ItemValue = (int)NudValue.Value;
-            };
-            NudValue.Value = ItemValue;
+            BindNumberEditor(NudValue, rule.MinValue, rule.MaxValue, ItemValue, rule.DefaultValue, value => ItemValue = value);
         }
 
         public string RegPath => Rule.RegPath;
@@ -331,10 +345,10 @@ namespace ContextMenuX.Controls
                     dlg.Title = AppString.Menu.ChangeText;
                     dlg.Text = ItemValue;
                     if(dlg.ShowDialog() != DialogResult.OK) return;
-                    ItemValue = LblValue.Text = dlg.Text;
+                    ItemValue = dlg.Text;
+                    LblValue.Text = dlg.Text;
                 }
             };
-            LblValue.TextChanged += (sender, e) => ItemValue = LblValue.Text;
         }
 
         public string RegPath => Rule.RegPath;
@@ -403,24 +417,7 @@ namespace ContextMenuX.Controls
             this.Rule = rule;
             this.IniWriter = new IniWriter(rule.IniPath);
             ToolTipBox.SetToolTip(NudValue, info.Tip);
-            NudValue.Maximum = rule.MaxValue;
-            NudValue.Minimum = rule.MinValue;
-            NudValue.Font = new Font(this.Font.FontFamily, this.Font.Size + 3F);
-            NudValue.ValueChanged += (sender, e) =>
-            {
-                if(NudValue.Value == Rule.DefaultValue)
-                {
-                    NudValue.ForeColor = Color.FromArgb(0, 138, 217);
-                    NudValue.Font = new Font(NudValue.Font, FontStyle.Bold);
-                }
-                else
-                {
-                    NudValue.ForeColor = Color.Black;
-                    NudValue.Font = new Font(NudValue.Font, FontStyle.Regular);
-                }
-                this.ItemValue = (int)NudValue.Value;
-            };
-            NudValue.Value = ItemValue;
+            BindNumberEditor(NudValue, rule.MinValue, rule.MaxValue, ItemValue, rule.DefaultValue, value => ItemValue = value);
         }
 
         public IniRule Rule { get; set; }
@@ -484,10 +481,10 @@ namespace ContextMenuX.Controls
                     dlg.Title = AppString.Menu.ChangeText;
                     dlg.Text = ItemValue;
                     if(dlg.ShowDialog() != DialogResult.OK) return;
-                    ItemValue = LblValue.Text = dlg.Text;
+                    ItemValue = dlg.Text;
+                    LblValue.Text = dlg.Text;
                 }
             };
-            LblValue.TextChanged += (sender, e) => ItemValue = LblValue.Text;
         }
 
         public IniRule Rule { get; set; }

@@ -2,6 +2,7 @@
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.Unicode;
 
 namespace ContextMenuX.Methods
 {
@@ -25,46 +26,21 @@ namespace ContextMenuX.Methods
         /// <returns>文件的编码类型</returns> 
         public static Encoding GetType(string filePath)
         {
-            byte[] fs = File.ReadAllBytes(filePath);
-            foreach(var kv in EncodingBomBytes)
-            {
-                if(fs.Length < kv.Key.Length) continue;
-                int i = -1;
-                bool flag = kv.Key.All(s => { i++; return s == fs[i]; });
-                if(flag) return kv.Value;
-            }
-            if(IsUTF8Bytes(fs)) return Encoding.UTF8; //不带BOM的UTF-8
-            // Preserve the Windows ANSI fallback used by .NET Framework; modern Encoding.Default is UTF-8.
-            return CodePagesEncodingProvider.Instance.GetEncoding(0) ?? Encoding.Default;
+            return GetType(File.ReadAllBytes(filePath));
         }
 
-        /// <summary>判断是否是不带 BOM 的 UTF8 格式</summary> 
-        /// <param name=“bytes“></param> 
-        private static bool IsUTF8Bytes(byte[] bytes)
+        internal static Encoding GetType(byte[] bytes)
         {
-            int count = 1; //计算当前正分析的字符应还有的字节数 
-            for(int i = 0; i < bytes.Length; i++)
+            foreach(var kv in EncodingBomBytes)
             {
-                byte curByte = bytes[i];//当前分析的字节. 
-                if(count == 1)
-                {
-                    if(curByte >= 0x80)
-                    {
-                        //判断当前 
-                        while(((curByte <<= 1) & 0x80) != 0) count++;
-                        //标记位首位若为非0 则至少以2个1开始 如:110XXXXX...........1111110X 
-                        if(count == 1 || count > 6) return false;
-                    }
-                }
-                else
-                {
-                    //若是UTF-8 此时第一位必须为1 
-                    if((curByte & 0xC0) != 0x80) return false;
-                    else count--;
-                }
+                if(bytes.Length < kv.Key.Length) continue;
+                int i = -1;
+                bool flag = kv.Key.All(s => { i++; return s == bytes[i]; });
+                if(flag) return kv.Value;
             }
-            //if(count > 1) throw new Exception("非预期的byte格式");
-            return true;
+            if(Utf8.IsValid(bytes)) return Encoding.UTF8;
+            // Preserve the Windows ANSI fallback used by .NET Framework; modern Encoding.Default is UTF-8.
+            return CodePagesEncodingProvider.Instance.GetEncoding(0) ?? Encoding.Default;
         }
     }
 }

@@ -25,7 +25,7 @@ namespace ContextMenuX.Methods
             if(sb.ToString().IsNullOrWhiteSpace()) return;
             List<string> lines = sb.ToString().Split(new[] { "\r\n", "\n" },
                 StringSplitOptions.RemoveEmptyEntries).ToList();//拆分为行
-            lines.ForEach(line => line.Trim());
+            for(int i = 0; i < lines.Count; i++) lines[i] = lines[i].Trim();
             ReadLines(lines);
         }
 
@@ -34,7 +34,8 @@ namespace ContextMenuX.Methods
             RootDic.Clear();
             if(!File.Exists(filePath)) return;
             List<string> lines = new List<string>();
-            using(StreamReader reader = new StreamReader(filePath, EncodingType.GetType(filePath)))
+            byte[] bytes = File.ReadAllBytes(filePath);
+            using(StreamReader reader = new StreamReader(new MemoryStream(bytes), EncodingType.GetType(bytes)))
             {
                 while(!reader.EndOfStream)
                 {

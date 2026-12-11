@@ -7,6 +7,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using System.Xml;
 
@@ -26,12 +27,7 @@ namespace ContextMenuX.Controls
             btnOpenDir.MouseDown += (sender, e) => ExternalProgram.OpenDirectory(AppConfig.LangsDir);
             lblThank.MouseEnter += (sender, e) => lblThank.ForeColor = Color.FromArgb(0, 162, 255);
             lblThank.MouseLeave += (sender, e) => lblThank.ForeColor = Color.DimGray;
-            btnDownLoad.MouseDown += (sender, e) =>
-            {
-                this.Cursor = Cursors.WaitCursor;
-                this.ShowLanguageDialog();
-                this.Cursor = Cursors.Default;
-            };
+            btnDownLoad.MouseDown += async (sender, e) => await ShowLanguageDialogAsync();
             btnTranslate.MouseDown += (sender, e) =>
             {
                 using(TranslateDialog dlg = new TranslateDialog())
@@ -198,24 +194,22 @@ namespace ContextMenuX.Controls
             return index;
         }
 
-        public void ShowLanguageDialog()
+        public async Task ShowLanguageDialogAsync()
         {
-            using(UAWebClient client = new UAWebClient())
+            if(!btnDownLoad.Enabled) return;
+            btnDownLoad.Enabled = false;
+            try
             {
+                using var client = new UAWebClient();
                 string apiUrl = AppConfig.RequestUseGithub ? AppConfig.GithubLangsApi : AppConfig.GiteeLangsApi;
-                XmlDocument doc = client.GetWebJsonToXml(apiUrl);
-                if(doc == null)
-                {
-                    AppMessageBox.Show(AppString.Message.WebDataReadFailed);
-                    return;
-                }
-                XmlNodeList list = doc.FirstChild.ChildNodes;
-                string[] langs = new string[list.Count];
-                for(int i = 0; i < list.Count; i++)
-                {
-                    XmlNode nameXN = list.Item(i).SelectSingleNode("name");
-                    langs[i] = Path.GetFileNameWithoutExtension(nameXN.InnerText);
-                }
+                XmlDocument doc = await Task.Run(() => client.GetWebJsonToXml(apiUrl));
+                if(IsDisposed) return;
+                string[] langs = doc?.DocumentElement?.ChildNodes.Cast<XmlNode>()
+                    .Select(node => node.SelectSingleNode("name")?.InnerText)
+                    .Where(name => !string.IsNullOrEmpty(name) && name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0
+                        && string.Equals(Path.GetExtension(name), ".ini", StringComparison.OrdinalIgnoreCase))
+                    .Select(Path.GetFileNameWithoutExtension).Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
+                    ?? Array.Empty<string>();
                 if(langs.Length == 0)
                 {
                     AppMessageBox.Show(AppString.Message.WebDataReadFailed);
@@ -233,8 +227,9 @@ namespace ContextMenuX.Controls
                         string fileName = $"{dlg.Selected}.ini";
                         string filePath = $@"{AppConfig.LangsDir}\{fileName}";
                         string dirUrl = AppConfig.RequestUseGithub ? AppConfig.GithubLangsRawDir : AppConfig.GiteeLangsRawDir;
-                        string fileUrl = $"{dirUrl}/{fileName}";
-                        bool flag = client.WebStringToFile(filePath, fileUrl);
+                        string fileUrl = $"{dirUrl}/{Uri.EscapeDataString(fileName)}";
+                        bool flag = await Task.Run(() => client.DownloadLanguage(filePath, fileUrl));
+                        if(IsDisposed) return;
                         if(!flag)
                         {
                             if(AppMessageBox.Show(AppString.Message.WebDataReadFailed + "\r\n ● " + fileName + "\r\n"
@@ -254,6 +249,7 @@ namespace ContextMenuX.Controls
                     }
                 }
             }
+            finally { if(!IsDisposed) btnDownLoad.Enabled = true; }
         }
 
         sealed class TranslateDialog : CommonDialog

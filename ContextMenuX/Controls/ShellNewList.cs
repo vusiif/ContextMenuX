@@ -8,6 +8,7 @@ using System.IO;
 using System.Linq;
 using System.Security.AccessControl;
 using System.Security.Principal;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using System.Xml;
 
@@ -18,6 +19,7 @@ namespace ContextMenuX.Controls
         public const string ShellNewPath = @"HKEY_CURRENT_USER\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Discardable\PostSetup\ShellNew";
 
         public ShellNewSeparator Separator;
+        private bool creatingItem;
 
         public void LoadItems()
         {
@@ -136,8 +138,9 @@ namespace ContextMenuX.Controls
         {
             NewItem newItem = new NewItem();
             this.AddItem(newItem);
-            newItem.AddNewItem += () =>
+            newItem.AddNewItem += async () =>
             {
+                if(creatingItem) return;
                 using(FileExtensionDialog dlg = new FileExtensionDialog())
                 {
                     if(dlg.ShowDialog() != DialogResult.OK) return;
@@ -170,7 +173,10 @@ namespace ContextMenuX.Controls
                         + "若扩展名缺少默认关联，会另存单值记录后补写；两项需分别恢复。\r\n是否继续？", MessageBoxButtons.OKCancel) != DialogResult.OK) return;
                     try
                     {
-                        byte[] bytes = GetWebShellNewData(extension);
+                        creatingItem = true;
+                        bool useGithub = AppConfig.RequestUseGithub;
+                        byte[] bytes = await Task.Run(() => GetWebShellNewData(extension, useGithub));
+                        if(IsDisposed) return;
                         RegistryEx.CreateShellNew(extensionPath, openMode, bytes);
                         ShellNewItem item = new ShellNewItem(this, extensionPath + @"\ShellNew");
                         this.AddItem(item);
@@ -182,27 +188,29 @@ namespace ContextMenuX.Controls
                         if(ShellNewLockItem.IsLocked) this.SaveSorting();
                     }
                     catch(Exception error) { AppMessageBox.Show("新建菜单未全部完成。请刷新核对，并查看操作历史。\r\n" + error.Message); }
+                    finally { creatingItem = false; }
                 }
             };
         }
 
-        private static byte[] GetWebShellNewData(string extension)
+        private static byte[] GetWebShellNewData(string extension, bool useGithub)
         {
-            string apiUrl = AppConfig.RequestUseGithub ? AppConfig.GithubShellNewApi : AppConfig.GiteeShellNewApi;
+            string apiUrl = useGithub ? AppConfig.GithubShellNewApi : AppConfig.GiteeShellNewApi;
             using(UAWebClient client = new UAWebClient())
             {
                 XmlDocument doc = client.GetWebJsonToXml(apiUrl);
-                if(doc == null) return null;
-                foreach(XmlNode node in doc.FirstChild.ChildNodes)
+                if(doc?.DocumentElement == null) return null;
+                foreach(XmlNode node in doc.DocumentElement.ChildNodes)
                 {
-                    XmlNode nameXN = node.SelectSingleNode("name");
-                    string str = Path.GetExtension(nameXN.InnerText);
+                    string name = node.SelectSingleNode("name")?.InnerText;
+                    if(string.IsNullOrEmpty(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) continue;
+                    string str = Path.GetExtension(name);
                     if(string.Equals(str, extension, StringComparison.OrdinalIgnoreCase))
                     {
                         try
                         {
-                            string dirUrl = AppConfig.RequestUseGithub ? AppConfig.GithubShellNewRawDir : AppConfig.GiteeShellNewRawDir;
-                            string fileUrl = $"{dirUrl}/{nameXN.InnerText}";
+                            string dirUrl = useGithub ? AppConfig.GithubShellNewRawDir : AppConfig.GiteeShellNewRawDir;
+                            string fileUrl = $"{dirUrl}/{Uri.EscapeDataString(name)}";
                             return client.DownloadData(fileUrl);
                         }
                         catch { return null; }

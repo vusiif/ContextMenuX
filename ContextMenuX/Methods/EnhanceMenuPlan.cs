@@ -110,12 +110,18 @@ namespace ContextMenuX.Methods
             string file = fileNode?.InnerText.Trim();
             string arguments = argumentNode?.InnerText.Trim();
             if(string.IsNullOrEmpty(file)) file = PlanScripts(fileNode);
-            if(string.IsNullOrEmpty(arguments)) arguments = PlanScripts(argumentNode);
+            if(string.IsNullOrEmpty(arguments))
+            {
+                arguments = PlanScripts(argumentNode);
+                if(arguments.Length > 0) arguments = CommandTemplate.Compose(arguments, null);
+            }
             file = Environment.ExpandEnvironmentVariables(file);
             arguments = Environment.ExpandEnvironmentVariables(arguments);
             arguments = argumentNode?.GetAttribute("Prefix") + arguments + argumentNode?.GetAttribute("Suffix");
             var shellExecute = (XmlElement)node.SelectSingleNode("ShellExecute");
-            if(shellExecute == null) return file + (arguments.Length == 0 ? "" : " " + arguments);
+            if(file.IndexOfAny(new[] { '"', '\r', '\n', '\0' }) >= 0 || arguments.IndexOfAny(new[] { '\r', '\n', '\0' }) >= 0)
+                throw new InvalidDataException("增强菜单命令包含无效的路径、换行或空字符。");
+            if(shellExecute == null) return CommandTemplate.Compose(file, arguments);
             string verb = shellExecute.HasAttribute("Verb") ? shellExecute.GetAttribute("Verb") : "open";
             int style = shellExecute.HasAttribute("WindowStyle") ? Convert.ToInt32(shellExecute.GetAttribute("WindowStyle")) : 1;
             return ShellExecuteDialog.GetCommand(file, arguments, verb, style, Environment.ExpandEnvironmentVariables(shellExecute.GetAttribute("Directory")));

@@ -87,7 +87,8 @@ namespace ContextMenuX.Methods
         public static void AppendText(this RichTextBox box, string text, Color color = default, Font font = null, bool isBold = false)
         {
             FontStyle fontStyle = isBold ? FontStyle.Bold : FontStyle.Regular;
-            box.SelectionFont = new Font(font ?? box.Font, fontStyle);
+            using var selectionFont = new Font(font ?? box.Font, fontStyle);
+            box.SelectionFont = selectionFont;
             box.SelectionColor = color != default ? color : box.ForeColor;
             box.SelectionStart = box.TextLength;
             box.SelectionLength = 0;

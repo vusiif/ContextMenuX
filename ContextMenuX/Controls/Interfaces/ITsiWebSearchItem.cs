@@ -1,4 +1,5 @@
 ﻿using ContextMenuX.Methods;
+using System;
 using System.Windows.Forms;
 
 namespace ContextMenuX.Controls.Interfaces
@@ -15,7 +16,7 @@ namespace ContextMenuX.Controls.Interfaces
         {
             this.Click += (sender, e) =>
             {
-                string url = AppConfig.EngineUrl.Replace("%s", item.SearchText);
+                string url = AppConfig.EngineUrl.Replace("%s", Uri.EscapeDataString(item.SearchText ?? string.Empty));
                 ExternalProgram.OpenWebUrl(url);
             };
         }

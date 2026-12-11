@@ -14,7 +14,7 @@ The current development target is **10.0.0**. X means both extension and the Rom
 
 ## Supported systems and features
 * This development build targets .NET 10 + Windows Forms on Windows x64.
-* Windows 11 is the target platform. Windows 10 support follows the [.NET support matrix](https://learn.microsoft.com/en-us/dotnet/core/install/windows); the legacy Vista/7/8/8.1 and x86 claims do not apply to this build.
+* Version 10.0 targets Windows 10 x64. Initial validation has run on 22H2. Windows 11 compatibility and its modern context menu are outside the scope of this release.
 * Support for display scaling, optimal at 150% DPI
 * Localization support
 
@@ -43,7 +43,7 @@ The history menu includes guarded SendTo/WinX files, WinX groups and restore-def
 
 Tree copy/move/delete operations now keep checksummed data snapshots and verify results. Right-click the backup-directory icon in settings to restore data into a new location; existing keys are not overwritten and permissions are not restored automatically. See the [write-safety record](docs/security/REGISTRY_TREE_OPERATIONS.md). This build still needs VM write-operation testing; the earlier Tiny10 startup evidence applies to an older migration archive.
 
-The default smoke check validates resources, encoding, base-window creation and output content. `--navigation` also reads real menu registrations and checks 33 MainForm pages, refresh and six registry snapshots. It invokes no menu edits or updates, and file pages use an independent test directory. Implicit ownership changes during scans and automatic WinX renaming during loading have been removed; see the [regression record](docs/migration/READ_ONLY_NAVIGATION.md). Manual startup on Tiny10 build 19044 without global .NET has been confirmed with an actual main-window screenshot; see the [clean-machine record](docs/migration/CLEAN_MACHINE_RESULT.md). Automated startup, stock Windows 11 and full menu actions remain unverified. Upstream executable updates are disabled; dictionary updates remain available.
+The default smoke check validates resources, encoding, base-window creation and output content. `--navigation` also reads real menu registrations and checks 33 MainForm pages, refresh and six registry snapshots. It invokes no menu edits or updates, and file pages use an independent test directory. Implicit ownership changes during scans and automatic WinX renaming during loading have been removed; see the [regression record](docs/migration/READ_ONLY_NAVIGATION.md). Manual startup on Tiny10 build 19044 without global .NET has been confirmed with an actual main-window screenshot; see the [clean-machine record](docs/migration/CLEAN_MACHINE_RESULT.md). Clean-machine startup of the current package and full menu actions remain unverified. Online updates refresh display languages only. Menu rules come from embedded dictionaries and local rules in `Config/Dictionaries/User/`. New ShellExecute entries use `ContextMenuX.ShellLauncher.exe` in the application directory. Save those entries again after moving the installation.
 
 ## Screenshots
 ![](Screenshot/Screenshot-en.png)

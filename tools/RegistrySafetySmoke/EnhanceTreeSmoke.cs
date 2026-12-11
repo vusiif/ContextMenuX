@@ -43,7 +43,7 @@ internal static class EnhanceTreeSmoke
             string record = Create(plan, path);
             check((string?)Registry.GetValue(path, "MUIVerb", null) == "Planned menu" && ((byte[])Registry.GetValue(path, "Bytes", null)!).SequenceEqual(new byte[] { 0, 255 })
                 && !Exists(path + @"\Skipped"), "whole enhancement tree retains binary data and conditional filtering");
-            check((string?)Registry.GetValue(path + @"\Command", "", null) == added + " /a /b", "enhancement command uses the planned script path and arguments");
+            check((string?)Registry.GetValue(path + @"\Command", "", null) == CommandTemplate.Compose(added, "/a /b"), "enhancement command quotes the planned script path and preserves arguments");
             var info = RegistryTreeOperations.InspectBackup(record);
             string fileRecord = info.RelatedFileBackup;
             check(!string.IsNullOrEmpty(fileRecord) && FileOperations.Inspect(fileRecord).Before.Length == 2 && FileOperations.Status(fileRecord) == "Completed",

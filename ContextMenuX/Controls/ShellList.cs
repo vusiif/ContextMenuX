@@ -769,19 +769,29 @@ namespace ContextMenuX.Controls
                         if(AppMessageBox.Show(AppString.Message.SelectRegPath,
                             MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
                         Form frm = this.FindForm();
-                        frm.Hide();
-                        using(Process process = Process.Start("regedit.exe", "-m"))
+                        bool restoreForm = frm?.Visible == true;
+                        if(restoreForm) frm.Hide();
+                        try
                         {
-                            process.WaitForExit();
+                            string regedit = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "regedit.exe");
+                            using(Process process = Process.Start(regedit, "-m"))
+                            {
+                                process?.WaitForExit();
+                            }
+                            string path = Registry.GetValue(LASTKEYPATH, "LastKey", "") as string;
+                            int index = path?.IndexOf('\\') ?? -1;
+                            if(index < 0 || index == path.Length - 1) return;
+                            CurrentCustomRegPath = path.Substring(index + 1);
+                            this.RefreshList();
                         }
-                        string path = Registry.GetValue(LASTKEYPATH, "LastKey", "").ToString();
-                        int index = path.IndexOf('\\');
-                        if(index == -1) return;
-                        path = path.Substring(index + 1);
-                        CurrentCustomRegPath = path;
-                        this.RefreshList();
-                        frm.Show();
-                        frm.Activate();
+                        finally
+                        {
+                            if(restoreForm && !frm.IsDisposed)
+                            {
+                                frm.Show();
+                                frm.Activate();
+                            }
+                        }
                         break;
                 }
                 switch(Scene)

@@ -22,7 +22,7 @@ namespace ContextMenuX
             ToolBarButtons[3].MouseDown += (sender, e) => RefreshApp();
             ToolBar.SelectedButtonChanged += (sender, e) => SwitchTab();
             SideBar.HoverIndexChanged += (sender, e) => ShowItemInfo();
-            SideBar.SelectIndexChanged += (sender, e) => SwitchItem();
+            SideBar.SelectIndexChanged += (sender, e) => { if(!switchingTab) SwitchItem(); };
             this.Shown += (sender, e) => FirstRunDownloadLanguage();
             this.FormClosing += (sender, e) => CloseMainForm();
             HoveredToShowItemPath();
@@ -204,18 +204,14 @@ namespace ContextMenuX
         };
 
         readonly int[] lastItemIndex = new int[5];
+        private bool switchingTab;
 
         public void JumpItem(int toolBarIndex, int sideBarIndex)
         {
-            bool flag1 = ToolBar.SelectedIndex == toolBarIndex;
-            bool flag2 = SideBar.SelectedIndex == sideBarIndex;
             lastItemIndex[toolBarIndex] = sideBarIndex;
-            ToolBar.SelectedIndex = toolBarIndex;
-            if(flag1 || flag2)
-            {
-                SideBar.SelectedIndex = sideBarIndex;
-                SwitchItem();
-            }
+            if(ToolBar.SelectedIndex != toolBarIndex) ToolBar.SelectedIndex = toolBarIndex;
+            else if(SideBar.SelectedIndex != sideBarIndex) SideBar.SelectedIndex = sideBarIndex;
+            else SwitchItem();
         }
 
         private void RefreshApp()
@@ -231,41 +227,51 @@ namespace ContextMenuX
 
         private void SwitchTab()
         {
-            switch(ToolBar.SelectedIndex)
+            switchingTab = true;
+            try
             {
-                case 0:
-                    SideBar.ItemNames = GeneralItems; break;
-                case 1:
-                    SideBar.ItemNames = TypeItems; break;
-                case 2:
-                    SideBar.ItemNames = OtherRuleItems; break;
-                case 4:
-                    SideBar.ItemNames = AboutItems; break;
+                switch(ToolBar.SelectedIndex)
+                {
+                    case 0: SideBar.ItemNames = GeneralItems; break;
+                    case 1: SideBar.ItemNames = TypeItems; break;
+                    case 2: SideBar.ItemNames = OtherRuleItems; break;
+                    case 4: SideBar.ItemNames = AboutItems; break;
+                }
+                SideBar.SelectedIndex = lastItemIndex[ToolBar.SelectedIndex];
             }
-            SideBar.SelectedIndex = lastItemIndex[ToolBar.SelectedIndex];
+            finally { switchingTab = false; }
+            SwitchItem();
         }
 
         private void SwitchItem()
         {
-            foreach(Control ctr in MainControls)
+            var controls = MainControls;
+            MainBody.CancelPendingWheel();
+            MainBody.SuspendLayout();
+            foreach(Control control in controls) control.SuspendLayout();
+            try
             {
-                ctr.Visible = false;
-                if(ctr is MyList list) list.ClearItems();
+                foreach(Control control in controls)
+                {
+                    control.Visible = false;
+                    if(control is MyList list) list.ClearItems();
+                }
+                if(SideBar.SelectedIndex == -1) return;
+                switch(ToolBar.SelectedIndex)
+                {
+                    case 0: SwitchGeneralItem(); break;
+                    case 1: SwitchTypeItem(); break;
+                    case 2: SwitchOtherRuleItem(); break;
+                    case 4: SwitchAboutItem(); break;
+                }
+                lastItemIndex[ToolBar.SelectedIndex] = SideBar.SelectedIndex;
+                this.SuspendMainBodyWhenMove = controls.Any(control => control.Controls.Count > 50);
             }
-            if(SideBar.SelectedIndex == -1) return;
-            switch(ToolBar.SelectedIndex)
+            finally
             {
-                case 0:
-                    SwitchGeneralItem(); break;
-                case 1:
-                    SwitchTypeItem(); break;
-                case 2:
-                    SwitchOtherRuleItem(); break;
-                case 4:
-                    SwitchAboutItem(); break;
+                foreach(Control control in controls) control.ResumeLayout(control.Visible);
+                MainBody.ResumeLayout();
             }
-            lastItemIndex[ToolBar.SelectedIndex] = SideBar.SelectedIndex;
-            this.SuspendMainBodyWhenMove = MainControls.ToList().Any(ctr => ctr.Controls.Count > 50);
         }
 
         private void ShowItemInfo()
@@ -296,6 +302,7 @@ namespace ContextMenuX
                     {
                         if(!AppConfig.ShowFilePath) return;
                         MyListItem item = list.HoveredItem;
+                        if(item == null) { StatusBar.Text = MyStatusBar.DefaultText; return; }
                         foreach(string prop in new[] { "ItemFilePath", "RegPath", "GroupPath", "SelectedPath" })
                         {
                             string path = item.GetType().GetProperty(prop)?.GetValue(item, null)?.ToString();
@@ -312,6 +319,7 @@ namespace ContextMenuX
             var droper = new ElevatedFileDroper(this);
             droper.DragDrop += (sender, e) =>
             {
+                if(droper.DropFilePaths.Length == 0) return;
                 ShellList.CurrentFileObjectPath = droper.DropFilePaths[0];
                 JumpItem(1, 9);
             };
@@ -470,7 +478,7 @@ namespace ContextMenuX
             }
         }
 
-        private void FirstRunDownloadLanguage()
+        private async void FirstRunDownloadLanguage()
         {
             if(AppConfig.IsFirstRun && CultureInfo.CurrentUICulture.Name != "zh-CN")
             {
@@ -480,7 +488,7 @@ namespace ContextMenuX
                     MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
                 {
                     JumpItem(4, 1);
-                    languagesBox.ShowLanguageDialog();
+                    await languagesBox.ShowLanguageDialogAsync();
                 }
             }
         }

@@ -37,6 +37,9 @@ internal static class Program
                 File.WriteAllText(encodingProbe, "中文 / English", new UTF8Encoding(false));
                 if(EncodingType.GetType(encodingProbe).CodePage != Encoding.UTF8.CodePage)
                     throw new InvalidOperationException("UTF-8 detection changed.");
+                File.WriteAllBytes(encodingProbe, new byte[] { 0xE4, 0xB8 });
+                if(EncodingType.GetType(encodingProbe).CodePage != Encoding.GetEncoding(0).CodePage)
+                    throw new InvalidOperationException("Truncated UTF-8 was accepted as UTF-8.");
             }
             finally { if(File.Exists(encodingProbe)) File.Delete(encodingProbe); }
             Console.WriteLine("Encoding OK: Windows ANSI fallback and UTF-8 detection.");

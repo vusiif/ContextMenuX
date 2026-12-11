@@ -151,8 +151,20 @@ internal static class CommandSmoke
             }
             form.Close();
         }
-        string shellCommand = (string)shellExecute.GetMethod("GetCommand")!.Invoke(null, new object?[] { "tool.exe", "\"a b\"", "open", 1, "C:\\a\"b" })!;
-        Check(shellCommand.Contains("a\"\"b") && shellCommand.Contains("\"\"a b\"\""), "ShellExecute string escaping");
+        string shellCommand = (string)shellExecute.GetMethod("GetCommand")!.Invoke(null, new object?[]
+            { executable, "\"a b\" \"%V\"", "print", 3, @"C:\work folder" })!;
+        bool split = CommandTemplate.TrySplit(shellCommand, out string launcher, out string launcherArguments);
+        string payload = launcherArguments.Split(' ')[0];
+        Type shellTemplate = Type.GetType("ContextMenuX.Methods.ShellCommand, ContextMenuX.ShellLauncher", true)!;
+        object saved = shellTemplate.GetMethod("Decode", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, new object[] { payload })!;
+        object expanded = shellTemplate.GetMethod("Expand", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(saved,
+            new object[] { new[] { payload, @"C:\x" }, "" })!;
+        Check(split && Path.GetFileName(launcher) == "ContextMenuX.ShellLauncher.exe" && File.Exists(launcher)
+            && launcherArguments.EndsWith(" \"%Vx\"") && (string)shellTemplate.GetProperty("FileName")!.GetValue(expanded)! == executable
+            && (string)shellTemplate.GetProperty("Arguments")!.GetValue(expanded)! == "\"a b\" \"C:\\\""
+            && (string)shellTemplate.GetProperty("Directory")!.GetValue(expanded)! == @"C:\work folder"
+            && (string)shellTemplate.GetProperty("Verb")!.GetValue(expanded)! == "print"
+            && (int)shellTemplate.GetProperty("WindowStyle")!.GetValue(expanded)! == 3, "ShellExecute keeps typed arguments and Explorer path slots out of executable code");
         Console.WriteLine($"Command editor OK: {checks} checks; no command execution or menu writes.");
     }
 }

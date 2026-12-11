@@ -17,8 +17,8 @@ namespace ContextMenuX.Controls
             ToolTipBox.SetToolTip(BtnRestart, AppString.Tip.RestartExplorer);
             this.AddCtr(BtnRestart);
             this.CanMoveForm();
-            ShowHandler += () => this.Visible = true;
-            HideHandler += () => this.Visible = false;
+            ShowHandler += ShowNotice;
+            HideHandler += HideNotice;
             BtnRestart.MouseDown += (sender, e) =>
             {
                 ExternalProgram.RestartExplorer();
@@ -41,6 +41,19 @@ namespace ContextMenuX.Controls
 
         private static Action ShowHandler;
         private static Action HideHandler;
+
+        private void ShowNotice() => this.Visible = true;
+        private void HideNotice() => this.Visible = false;
+
+        protected override void Dispose(bool disposing)
+        {
+            if(disposing)
+            {
+                ShowHandler -= ShowNotice;
+                HideHandler -= HideNotice;
+            }
+            base.Dispose(disposing);
+        }
 
         public static new void Show() => ShowHandler?.Invoke();
         public static new void Hide() => HideHandler?.Invoke();

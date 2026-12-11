@@ -48,20 +48,20 @@ namespace ContextMenuX.Controls
             const int SC_MAXIMIZE = 0xF030;
             const int SC_MINIMIZE = 0xF020;
             const int SC_RESTORE = 0xF120;
-            const int SC_MOVE = 0xF012;
+            const int SC_MOVE = 0xF010;
             const int SC_SIZE = 0xF000;
             const int HT_CAPTION = 0x2;
             bool suspend = false;//临时挂起MainBody
             switch(m.Msg)
             {
                 case WM_SYSCOMMAND:
-                    switch(m.WParam.ToInt32())
+                    switch(m.WParam.ToInt32() & 0xFFF0)
                     {
                         //解决控件过多移动窗体时延迟问题
                         case SC_MOVE:
+                            suspend = this.SuspendMainBodyWhenMove; break;
                         //解决控件过多调整窗体大小时延迟问题
                         case SC_SIZE:
-                            suspend = this.SuspendMainBodyWhenMove; break;
                         //解决控件过多最大化、最小化、还原重绘卡顿问题
                         case SC_RESTORE:
                         case SC_MINIMIZE:
@@ -78,18 +78,39 @@ namespace ContextMenuX.Controls
                     }
                     break;
             }
-            if(suspend)
+            if(!suspend || MainBody.Parent != this)
             {
-                this.SuspendLayout();
-                MainBody.SuspendLayout();
+                base.WndProc(ref m);
+                return;
+            }
+
+            this.SuspendLayout();
+            MainBody.SuspendLayout();
+            try
+            {
                 this.Controls.Remove(MainBody);
                 base.WndProc(ref m);
-                this.Controls.Add(MainBody);
-                MainBody.BringToFront();
-                MainBody.ResumeLayout();
-                this.ResumeLayout();
             }
-            else base.WndProc(ref m);
+            finally
+            {
+                try
+                {
+                    if(MainBody.Parent == null && !MainBody.IsDisposed)
+                    {
+                        if(this.IsDisposed || this.Disposing) MainBody.Dispose();
+                        else
+                        {
+                            this.Controls.Add(MainBody);
+                            MainBody.BringToFront();
+                        }
+                    }
+                }
+                finally
+                {
+                    if(!MainBody.IsDisposed) MainBody.ResumeLayout();
+                    if(!this.IsDisposed) this.ResumeLayout();
+                }
+            }
         }
     }
 }

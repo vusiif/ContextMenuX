@@ -1,5 +1,7 @@
 # ContextMenuX：产品规划、架构设计与 .NET 10 迁移实施方案
 
+> 2026-12-02 平台决定：10.0 只以 Windows 10 x64 为交付目标。下文 Windows 11 的兼容性、新菜单识别和验收要求属于原方案，已从当前交付范围移除。当前待办以 [10.x 功能进度](features/10_X_FEATURE_PROGRESS.md) 为准。
+
 > 当前版本决策：用户已将本方案原称“4.0”的新版目标改为 **ContextMenuX 10.x**，首版 **10.0.0**；X 兼指扩展与罗马数字 10。下文保留原方案版本名称和阶段历史，当前实现与验收范围以 [10.x 功能进度](features/10_X_FEATURE_PROGRESS.md) 和执行交接顶部为准。
 
 > **文档性质：** 可直接交给编程 Agent 执行的项目总方案与任务说明（**不是** `AGENTS.md`）  
@@ -7,7 +9,7 @@
 > **目标产品：** ContextMenuX 4.0  
 > **上游项目：** [BluePointLilac/ContextMenuManager](https://github.com/BluePointLilac/ContextMenuManager)  
 > **技术路线：** C# + .NET 10 LTS + Windows Forms  
-> **主要目标平台：** Windows 11 x64；Windows 10 按官方支持矩阵分级处理  
+> **主要目标平台：** Windows 10 x64<br>
 > **发布目标：** 不要求终端用户预先安装 .NET Runtime 的便携版  
 > **优先次序：** 系统安全与行为正确性 ＞ 兼容性 ＞ 功能完整性 ＞ 性能 ＞ 外观改造
 

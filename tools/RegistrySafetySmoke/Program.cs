@@ -126,9 +126,11 @@ internal static class Program
             EnhanceTreeSmoke.Run(Root, output, Check);
             ShellExtensionSmoke.Run(Root, output, Check);
             CheckDisplayRefreshDoesNotWrite();
+            bool classesView = args.Skip(1).Contains("--classes-view", StringComparer.Ordinal);
+            if(classesView) ClassesViewSmoke.Run(Id, output, Check);
 
-            File.WriteAllText(Path.Combine(output, "result.json"), JsonSerializer.Serialize(new { Success = true, Passed = passed, TestRoot = Root, BackupDirectory = operations.BackupDirectory }, new JsonSerializerOptions { WriteIndented = true }));
-            Console.WriteLine($"Registry safety checks passed: {passed}. Only the GUID-scoped HKCU test tree was modified.");
+            File.WriteAllText(Path.Combine(output, "result.json"), JsonSerializer.Serialize(new { Success = true, Passed = passed, TestRoot = Root, ClassesViewTestRoot = classesView ? ClassesViewSmoke.UserRoot(Id) : null, BackupDirectory = operations.BackupDirectory }, new JsonSerializerOptions { WriteIndented = true }));
+            Console.WriteLine($"Registry safety checks passed: {passed}. Registry writes were limited to dedicated HKCU fixtures.");
             return 0;
         }
         catch(Exception exception)

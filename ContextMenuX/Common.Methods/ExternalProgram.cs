@@ -3,7 +3,6 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Threading;
 
 namespace ContextMenuX.Methods
@@ -22,48 +21,51 @@ namespace ContextMenuX.Methods
             //再使用Process.Start("regedit.exe", "-m")打开注册表编辑器
             //优点：代码少、不会有Bug。缺点：不能定位具体键，没有逐步展开效果
             if(regPath == null) return;
-            Process process;
             IntPtr hMain = FindWindow("RegEdit_RegEdit", null);
+            Process launched;
             if(hMain != IntPtr.Zero && !moreOpen)
             {
                 GetWindowThreadProcessId(hMain, out int id);
-                process = Process.GetProcessById(id);
+                launched = Process.GetProcessById(id);
             }
             else
             {
-                //注册表编辑器窗口多开
-                process = Process.Start("regedit.exe", "-m");
-                process.WaitForInputIdle();
-                hMain = process.MainWindowHandle;
+                hMain = IntPtr.Zero;
+                launched = Process.Start(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "regedit.exe"), "-m");
             }
+            using Process process = launched;
+            if(process == null || !process.WaitForInputIdle(5000)) return;
+            if(hMain == IntPtr.Zero) hMain = process.MainWindowHandle;
+            if(hMain == IntPtr.Zero) return;
 
             ShowWindowAsync(hMain, SW_SHOWNORMAL);
             SetForegroundWindow(hMain);
             IntPtr hTree = FindWindowEx(hMain, IntPtr.Zero, "SysTreeView32", null);
             IntPtr hList = FindWindowEx(hMain, IntPtr.Zero, "SysListView32", null);
+            if(hTree == IntPtr.Zero) return;
 
             SetForegroundWindow(hTree);
             SetFocus(hTree);
             process.WaitForInputIdle();
-            SendMessage(hTree, WM_KEYDOWN, VK_HOME, null);
+            SendMessage(hTree, WM_KEYDOWN, VK_HOME, IntPtr.Zero);
             Thread.Sleep(100);
             process.WaitForInputIdle();
-            SendMessage(hTree, WM_KEYDOWN, VK_RIGHT, null);
-            foreach(char chr in Encoding.Default.GetBytes(regPath))
+            SendMessage(hTree, WM_KEYDOWN, VK_RIGHT, IntPtr.Zero);
+            foreach(char chr in regPath)
             {
                 process.WaitForInputIdle();
                 if(chr == '\\')
                 {
                     Thread.Sleep(100);
-                    SendMessage(hTree, WM_KEYDOWN, VK_RIGHT, null);
+                    SendMessage(hTree, WM_KEYDOWN, VK_RIGHT, IntPtr.Zero);
                 }
                 else
                 {
-                    SendMessage(hTree, WM_CHAR, Convert.ToInt16(chr), null);
+                    SendMessage(hTree, WM_CHAR, (nint)chr, IntPtr.Zero);
                 }
             }
 
-            if(string.IsNullOrEmpty(valueName)) return;
+            if(hList == IntPtr.Zero || string.IsNullOrEmpty(valueName)) return;
             using(RegistryKey key = RegistryEx.GetRegistryKey(regPath))
             {
                 if(key?.GetValue(valueName) == null) return;
@@ -72,13 +74,12 @@ namespace ContextMenuX.Methods
             SetForegroundWindow(hList);
             SetFocus(hList);
             process.WaitForInputIdle();
-            SendMessage(hList, WM_KEYDOWN, VK_HOME, null);
-            foreach(char chr in Encoding.Default.GetBytes(valueName))
+            SendMessage(hList, WM_KEYDOWN, VK_HOME, IntPtr.Zero);
+            foreach(char chr in valueName)
             {
                 process.WaitForInputIdle();
-                SendMessage(hList, WM_CHAR, Convert.ToInt16(chr), null);
+                SendMessage(hList, WM_CHAR, (nint)chr, IntPtr.Zero);
             }
-            process.Dispose();
         }
 
         /// <summary>在Explorer中选中指定文件或文件夹</summary>
@@ -91,15 +92,16 @@ namespace ContextMenuX.Methods
             {
                 IntPtr pidlList = ILCreateFromPathW(filePath);
                 if(pidlList == IntPtr.Zero) return;
-                SHOpenFolderAndSelectItems(pidlList, 0, IntPtr.Zero, 0);
-                ILFree(pidlList);
+                try { SHOpenFolderAndSelectItems(pidlList, 0, IntPtr.Zero, 0); }
+                finally { ILFree(pidlList); }
             }
             else
             {
                 using(Process process = new Process())
                 {
-                    process.StartInfo.FileName = "explorer.exe";
-                    process.StartInfo.Arguments = $"/select, {filePath}";
+                    if(filePath.Contains('"')) return;
+                    process.StartInfo.FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+                    process.StartInfo.Arguments = $"/select,\"{filePath}\"";
                     process.Start();
                 }
             }
@@ -165,13 +167,13 @@ namespace ContextMenuX.Methods
                 //有些系统有tskill.exe可以直接调用tskill explorer命令
                 process.StartInfo = new ProcessStartInfo
                 {
-                    FileName = "taskkill.exe",
+                    FileName = Path.Combine(Environment.SystemDirectory, "taskkill.exe"),
                     Arguments = "-f -im explorer.exe",
                     WindowStyle = ProcessWindowStyle.Hidden
                 };
                 process.Start();
                 process.WaitForExit();
-                process.StartInfo = new ProcessStartInfo("explorer.exe");
+                process.StartInfo = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"));
                 process.Start();
             }
         }
@@ -180,13 +182,12 @@ namespace ContextMenuX.Methods
         /// <param name="url">网址</param>
         public static void OpenWebUrl(string url)
         {
-            if(url == null) return;
-            // Pass the original URL to the shell.
-            // Preserve the URL so its query and fragment retain their meaning.
+            if(!Uri.TryCreate(url, UriKind.Absolute, out Uri uri) ||
+                (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)) return;
             using(Process process = new Process())
             {
                 // Use the Windows shell to launch the default browser.
-                process.StartInfo = new ProcessStartInfo(url) { UseShellExecute = true };
+                process.StartInfo = new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true };
                 process.Start();
             }
         }
@@ -240,11 +241,11 @@ namespace ContextMenuX.Methods
         /// <param name="text">要显示的文本</param>
         public static void OpenNotepadWithText(string text)
         {
-            using(Process process = Process.Start("notepad.exe"))
+            using(Process process = Process.Start(Path.Combine(Environment.SystemDirectory, "notepad.exe")))
             {
                 process.WaitForInputIdle();
                 IntPtr handle = FindWindowEx(process.MainWindowHandle, IntPtr.Zero, "Edit", null);
-                SendMessage(handle, WM_SETTEXT, 0, text);
+                SendTextMessage(handle, WM_SETTEXT, 0, text);
             }
         }
 
@@ -275,8 +276,11 @@ namespace ContextMenuX.Methods
         [DllImport("user32.dll")]
         private static extern IntPtr FindWindowEx(IntPtr hwndParent, IntPtr hwndChild, string lpszClass, string lpszWindow);
 
-        [DllImport("user32.dll")]
-        private static extern int SendMessage(IntPtr hWnd, int uMsg, int wParam, string lParam);
+        [DllImport("user32.dll", EntryPoint = "SendMessageW", ExactSpelling = true)]
+        private static extern IntPtr SendMessage(IntPtr hWnd, int message, nint wParam, IntPtr lParam);
+
+        [DllImport("user32.dll", EntryPoint = "SendMessageW", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        private static extern IntPtr SendTextMessage(IntPtr hWnd, int message, nint wParam, string lParam);
 
         [DllImport("shell32.dll", ExactSpelling = true)]
         private static extern void ILFree(IntPtr pidlList);

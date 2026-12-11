@@ -12,6 +12,7 @@ namespace ContextMenuX.Controls
 
         public MyStatusBar()
         {
+            this.SetStyle(ControlStyles.ResizeRedraw, true);
             this.Text = DefaultText;
             this.Height = 30.DpiZoom();
             this.Dock = DockStyle.Bottom;
@@ -26,44 +27,18 @@ namespace ContextMenuX.Controls
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
-            string txt = this.Text;
-            int left = this.Height / 3;
-            for(int i = this.Text.Length - 1; i >= 0; i--)
-            {
-                Size size = TextRenderer.MeasureText(txt, this.Font);
-                if(size.Width < ClientSize.Width - 2 * left)
-                {
-                    using(Brush brush = new SolidBrush(this.ForeColor))
-                    {
-                        int top = (this.Height - size.Height) / 2;
-                        e.Graphics.Clear(this.BackColor);
-                        e.Graphics.DrawString(txt, this.Font, brush, left, top);
-                        break;
-                    }
-                }
-                txt = this.Text.Substring(0, i) + "...";
-            }
+            Rectangle bounds = ClientRectangle;
+            bounds.Inflate(-Height / 3, 0);
+            if(bounds.Width <= 0 || bounds.Height <= 0) return;
+            TextRenderer.DrawText(e.Graphics, Text, Font, bounds, ForeColor,
+                TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis |
+                TextFormatFlags.NoPrefix | TextFormatFlags.PreserveGraphicsClipping);
         }
 
-        protected override void OnResize(EventArgs e)
-        {
-            base.OnResize(e); this.Refresh();
-        }
         protected override void OnTextChanged(EventArgs e)
         {
-            base.OnTextChanged(e); this.Refresh();
-        }
-        protected override void OnFontChanged(EventArgs e)
-        {
-            base.OnFontChanged(e); this.Refresh();
-        }
-        protected override void OnForeColorChanged(EventArgs e)
-        {
-            base.OnForeColorChanged(e); this.Refresh();
-        }
-        protected override void OnBackColorChanged(EventArgs e)
-        {
-            base.OnBackColorChanged(e); this.Refresh();
+            base.OnTextChanged(e);
+            this.Invalidate();
         }
     }
 }

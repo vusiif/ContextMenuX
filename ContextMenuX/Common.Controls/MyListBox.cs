@@ -2,22 +2,84 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace ContextMenuX.Controls
 {
     public class MyListBox : Panel
     {
+        private const int WheelDelta = 120;
+        private const uint RedrawInvalidate = 0x0001;
+        private const uint RedrawErase = 0x0004;
+        private const uint RedrawAllChildren = 0x0080;
+        private const uint RedrawUpdateNow = 0x0100;
+        private readonly Timer wheelTimer = new Timer { Interval = 16 };
+        private double pendingWheelPixels;
+
+        [DllImport("user32.dll", ExactSpelling = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool RedrawWindow(IntPtr window, IntPtr rectangle, IntPtr region, uint flags);
+
         public MyListBox()
         {
             this.AutoScroll = true;
             this.BackColor = Color.FromArgb(250, 250, 250);
+            wheelTimer.Tick += ApplyWheelScroll;
         }
 
         protected override void OnMouseWheel(MouseEventArgs e)
         {
-            //使滚动幅度与MyListItem的高度相配合，防止滚动过快导致来不及重绘界面变花
-            base.OnMouseWheel(new MouseEventArgs(e.Button, e.Clicks, e.X, e.Y, Math.Sign(e.Delta) * 50.DpiZoom()));
+            if(!VerticalScroll.Visible || e.Delta == 0)
+            {
+                base.OnMouseWheel(e);
+                return;
+            }
+            if(e is HandledMouseEventArgs handled) handled.Handled = true;
+            int current = -AutoScrollPosition.Y;
+            int maximum = Math.Max(0, VerticalScroll.Maximum - VerticalScroll.LargeChange + 1);
+            double target = current + pendingWheelPixels - (double)e.Delta * 50.DpiZoom() / WheelDelta;
+            pendingWheelPixels = Math.Clamp(target, 0, maximum) - current;
+            wheelTimer.Start();
+        }
+
+        private void ApplyWheelScroll(object sender, EventArgs e)
+        {
+            double pixels = pendingWheelPixels;
+            CancelPendingWheel();
+            if(!IsHandleCreated || !Visible || !VerticalScroll.Visible) return;
+
+            Point previous = AutoScrollPosition;
+            int maximum = Math.Max(0, VerticalScroll.Maximum - VerticalScroll.LargeChange + 1);
+            int target = (int)Math.Clamp(Math.Round(-previous.Y + pixels), 0, maximum);
+            if(target == -previous.Y) return;
+            AutoScrollPosition = new Point(-previous.X, target);
+
+            // Finish painting the child windows before applying another batch of wheel input.
+            if(!RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, RedrawInvalidate | RedrawErase | RedrawAllChildren | RedrawUpdateNow))
+                Invalidate(true);
+        }
+
+        internal void CancelPendingWheel()
+        {
+            wheelTimer.Stop();
+            pendingWheelPixels = 0;
+        }
+
+        protected override void OnScroll(ScrollEventArgs e)
+        {
+            base.OnScroll(e);
+            if(e.ScrollOrientation == ScrollOrientation.VerticalScroll && e.OldValue != e.NewValue)
+            {
+                CancelPendingWheel();
+                Invalidate(true);
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if(disposing) wheelTimer.Dispose();
+            base.Dispose(disposing);
         }
     }
 
@@ -37,7 +99,8 @@ namespace ContextMenuX.Controls
         public MyList()
         {
             this.AutoSize = true;
-            this.WrapContents = true;
+            this.FlowDirection = FlowDirection.TopDown;
+            this.WrapContents = false;
             this.Dock = DockStyle.Top;
             this.DoubleBuffered = true;
             this.AutoSizeMode = AutoSizeMode.GrowAndShrink;
@@ -62,7 +125,6 @@ namespace ContextMenuX.Controls
                     value.ForeColor = Color.FromArgb(0, 138, 217);
                     //value.BackColor = Color.FromArgb(200, 230, 250);
                     //value.Font = new Font(hoveredItem.Font, FontStyle.Bold);
-                    value.Focus();
                 }
                 HoveredItemChanged?.Invoke(this, null);
             }
@@ -70,16 +132,77 @@ namespace ContextMenuX.Controls
 
         public event EventHandler HoveredItemChanged;
 
+        private MyListBox resizeOwner;
+
+        protected override void OnParentChanged(EventArgs e)
+        {
+            if(resizeOwner != null) resizeOwner.Resize -= ResizeRows;
+            resizeOwner = Parent as MyListBox;
+            if(resizeOwner != null) resizeOwner.Resize += ResizeRows;
+            base.OnParentChanged(e);
+            ResizeRows(null, EventArgs.Empty);
+        }
+
+        private void ResizeRows(object sender, EventArgs e)
+        {
+            if(resizeOwner == null || Controls.Count == 0) return;
+            SuspendLayout();
+            try
+            {
+                foreach(Control row in Controls) SetRowWidth(row);
+            }
+            finally { ResumeLayout(); }
+        }
+
+        private void SetRowWidth(Control row)
+        {
+            if(resizeOwner != null) row.Width = resizeOwner.Width - row.Margin.Horizontal;
+        }
+
+        private void RowMouseEnter(object sender, EventArgs e) => HoveredItem = (MyListItem)sender;
+
+        protected override void OnControlAdded(ControlEventArgs e)
+        {
+            base.OnControlAdded(e);
+            if(e.Control is MyListItem row)
+            {
+                row.MouseEnter += RowMouseEnter;
+                SetRowWidth(row);
+            }
+        }
+
+        protected override void OnControlRemoved(ControlEventArgs e)
+        {
+            if(e.Control is MyListItem row)
+            {
+                row.MouseEnter -= RowMouseEnter;
+                if(HoveredItem == row) HoveredItem = null;
+            }
+            base.OnControlRemoved(e);
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            foreach(Control row in Controls)
+                if(row.ContextMenuStrip?.Visible == true) row.ContextMenuStrip.Close();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if(disposing && resizeOwner != null)
+            {
+                resizeOwner.Resize -= ResizeRows;
+                resizeOwner = null;
+            }
+            base.Dispose(disposing);
+        }
+
         public void AddItem(MyListItem item)
         {
-            this.SuspendLayout();
-            item.Parent = this;
-            item.MouseEnter += (sender, e) => HoveredItem = item;
-            this.MouseWheel += (sender, e) => item.ContextMenuStrip?.Close();
-            void ResizeItem() => item.Width = Owner.Width - item.Margin.Horizontal;
-            Owner.Resize += (sender, e) => ResizeItem();
-            ResizeItem();
-            this.ResumeLayout();
+            SuspendLayout();
+            try { Controls.Add(item); }
+            finally { ResumeLayout(); }
         }
 
         public void AddItems(MyListItem[] items)
@@ -126,20 +249,20 @@ namespace ContextMenuX.Controls
         {
             List<MyListItem> items = new List<MyListItem>();
             foreach(MyListItem item in this.Controls) items.Add(item);
-            this.Controls.Clear();
             items.Sort(new TextComparer());
-            items.ForEach(item => this.AddItem(item));
+            SuspendLayout();
+            try
+            {
+                for(int index = 0; index < items.Count; index++) SetItemIndex(items[index], index);
+            }
+            finally { ResumeLayout(); }
         }
 
         public class TextComparer : IComparer<MyListItem>
         {
             public int Compare(MyListItem x, MyListItem y)
             {
-                if(x.Equals(y)) return 0;
-                string[] strs = { x.Text, y.Text };
-                Array.Sort(strs);
-                if(strs[0] == x.Text) return -1;
-                else return 1;
+                return StringComparer.CurrentCulture.Compare(x.Text, y.Text);
             }
         }
     }
@@ -264,13 +387,13 @@ namespace ContextMenuX.Controls
 
         public void AddCtr(Control ctr, int space)
         {
-            this.SuspendLayout();
+            SuspendLayout();
             ctr.Parent = flpControls;
             ctr.Margin = new Padding(0, 0, space, 0);
-            ctr.MouseEnter += (sender, e) => this.OnMouseEnter(e);
-            ctr.MouseDown += (sender, e) => this.OnMouseEnter(e);
+            ctr.MouseEnter += (sender, e) => OnMouseEnter(e);
+            ctr.MouseDown += (sender, e) => OnMouseEnter(e);
             CenterControl(ctr);
-            this.ResumeLayout();
+            ResumeLayout();
         }
 
         public void AddCtrs(Control[] ctrs)

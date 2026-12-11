@@ -32,17 +32,13 @@ namespace ContextMenuX.Controls
             foreach(string text in new[] { fileName, arguments, verb, directory })
                 if(text != null && text.IndexOfAny(new[] { '\r', '\n', '\0' }) >= 0)
                     throw new ArgumentException("ShellExecute 参数不能包含换行或空字符。");
-            arguments = (arguments ?? "").Replace("\"", "\"\"");
-            if(directory == null)
+            if(ObjectPath.GetFullFilePath(fileName, out string filePath))
             {
-                ObjectPath.GetFullFilePath(fileName, out string filePath);
-                directory = Path.GetDirectoryName(filePath);
+                fileName = filePath;
+                directory ??= Path.GetDirectoryName(filePath);
             }
-            fileName = (fileName ?? "").Replace("\"", "\"\"");
-            directory = (directory ?? "").Replace("\"", "\"\"");
-            verb = (verb ?? "").Replace("\"", "\"\"");
-            return "mshta vbscript:createobject(\"shell.application\").shellexecute" +
-                $"(\"{fileName}\",\"{arguments}\",\"{directory}\",\"{verb}\",{windowStyle})(close)";
+            var command = new ShellCommand(fileName ?? "", arguments ?? "", verb ?? "", windowStyle, directory ?? "");
+            return CommandTemplate.Compose(Path.Combine(Application.StartupPath, ShellCommand.LauncherFileName), command.Encode());
         }
 
         sealed class ShellExecuteForm : Form

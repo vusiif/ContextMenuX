@@ -4,6 +4,8 @@ using System.Linq;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
+using System.Diagnostics;
+using System.Globalization;
 using System.Reflection;
 using System.Security;
 using System.Security.AccessControl;
@@ -11,6 +13,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Windows.Forms;
+using System.Xml;
 using Microsoft.Win32;
 using ContextMenuX.Controls;
 using ContextMenuX.Methods;
@@ -19,6 +22,7 @@ internal static class NavigationSmoke
 {
     internal static void Run(bool preview = false, string? renderDirectory = null)
     {
+        CheckRapidScroll();
         // Only process-local profile variables are changed. No updater or menu action is invoked.
         string profile = Path.Combine(AppContext.BaseDirectory, "navigation-profile");
         string roaming = Path.Combine(profile, "Roaming");
@@ -41,6 +45,7 @@ internal static class NavigationSmoke
         Assembly assembly = typeof(HighDpi).Assembly;
         InvokeStatic(assembly, "ContextMenuX.Methods.AppString", "LoadStrings");
         InvokeStatic(assembly, "ContextMenuX.Methods.XmlDicHelper", "ReloadDics");
+        CheckDetailedEdit(assembly, profile);
 
         // Invalid or duplicate prefixes cannot use the old filename-swap implementation.
         Type winxType = assembly.GetType("ContextMenuX.Controls.WinXList", true)!;
@@ -69,6 +74,14 @@ internal static class NavigationSmoke
         Type mainType = assembly.GetType("ContextMenuX.MainForm", true)!;
         using var form = (MyMainForm)Activator.CreateInstance(mainType, true)!;
         _ = form.Handle;
+        string? timingMode = Environment.GetEnvironmentVariable("CONTEXTMENUX_NAV_TIMINGS");
+        bool measure = timingMode is "1" or "sidebar";
+        if(measure)
+        {
+            var culture = CultureInfo.CurrentUICulture;
+            try { CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("zh-CN"); form.Show(); Application.DoEvents(); }
+            finally { CultureInfo.CurrentUICulture = culture; }
+        }
         MethodInfo jump = mainType.GetMethod("JumpItem")!;
         int pages = 0;
         foreach(var group in new[] { (0, "GeneralItems"), (1, "TypeItems"), (2, "OtherRuleItems"), (4, "AboutItems") })
@@ -78,7 +91,16 @@ internal static class NavigationSmoke
             {
                 if(names[i] == null) continue;
                 Console.WriteLine($"Loading page {group.Item1}/{i}: {names[i]}");
-                jump.Invoke(form, new object[] { group.Item1, i });
+                var elapsed = measure ? Stopwatch.StartNew() : null;
+                if(timingMode == "sidebar" && form.ToolBar.SelectedIndex == group.Item1 && form.SideBar.SelectedIndex != i)
+                    form.SideBar.SelectedIndex = i;
+                else jump.Invoke(form, new object[] { group.Item1, i });
+                if(elapsed != null)
+                {
+                    double load = elapsed.Elapsed.TotalMilliseconds;
+                    Application.DoEvents();
+                    Console.WriteLine(FormattableString.Invariant($"Navigation timing {group.Item1}/{i}: {load:F1} ms load, {elapsed.Elapsed.TotalMilliseconds:F1} ms including paint"));
+                }
                 if(form.ToolBar.SelectedIndex != group.Item1 || form.SideBar.SelectedIndex != i)
                     throw new InvalidOperationException("Navigation selection did not update.");
                 if(group.Item1 == 0 && i == 12) AssertShortcutCount(mainType, form, "sendToList", "SendToItem", 2);
@@ -120,6 +142,123 @@ internal static class NavigationSmoke
             timer.Start();
             Console.WriteLine($"Preview HWND: {form.Handle.ToInt64()}; exits in 120 seconds.");
             Application.Run(form);
+        }
+    }
+
+    private static void CheckDetailedEdit(Assembly assembly, string profile)
+    {
+        string path = Path.Combine(profile, $"DetailedEdit-{Guid.NewGuid():N}.ini");
+        var config = (IniReader)assembly.GetType("ContextMenuX.Methods.AppConfig", true)!
+            .GetField("ConfigReader", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+        bool hadShowFilePath = config.GetSectionKeys("General")?.Contains("ShowFilePath", StringComparer.OrdinalIgnoreCase) == true;
+        string previousShowFilePath = config.GetValue("General", "ShowFilePath");
+        var dictionaries = (List<XmlDocument?>)assembly.GetType("ContextMenuX.Methods.XmlDicHelper", true)!
+            .GetField("DetailedEditDic")!.GetValue(null)!;
+        XmlDocument? previousDictionary = dictionaries[1];
+        var document = new XmlDocument();
+        document.LoadXml($$"""
+            <Data><Group><IsIniGroup/><FilePath>{{SecurityElement.Escape(path)}}</FilePath>
+            <Item><Text Value="Fixture value"/><IsNumberItem/>
+            <Rule Section="Fixture" KeyName="Value" Min="4" Max="20" Default="10"/>
+            </Item></Group></Data>
+            """);
+
+        try
+        {
+            File.WriteAllText(path, "[Fixture]\r\nValue = 12\r\n", Encoding.ASCII);
+            byte[] original = File.ReadAllBytes(path);
+            config.AddValue("General", "ShowFilePath", "1");
+            dictionaries[1] = document;
+
+            Type formType = assembly.GetType("ContextMenuX.Controls.SubItemsForm", true)!;
+            Type listType = assembly.GetType("ContextMenuX.Controls.DetailedEditList", true)!;
+            using var form = (Form)Activator.CreateInstance(formType, true)!;
+            using var list = (MyList)Activator.CreateInstance(listType, true)!;
+            formType.GetMethod("AddList")!.Invoke(form, new object[] { list });
+            listType.GetProperty("UseUserDic")!.SetValue(list, true);
+            listType.GetMethod("LoadItems")!.Invoke(list, null);
+
+            var row = list.Controls.OfType<MyListItem>().Single(item => item.GetType().Name == "NumberIniRuleItem");
+            var editor = row.Controls.OfType<FlowLayoutPanel>().Single().Controls.OfType<NumericUpDown>().Single();
+            if(editor.Minimum != 4 || editor.Maximum != 20 || editor.Value != 12 || !original.SequenceEqual(File.ReadAllBytes(path)))
+                throw new InvalidOperationException("Loading a bounded INI number changed the value, its bounds or the file.");
+            editor.Value = 13;
+            if(new IniWriter(path).GetValue("Fixture", "Value") != "13")
+                throw new InvalidOperationException("Editing the INI number did not write the new value.");
+
+            var statusBar = form.Controls.OfType<MyStatusBar>().Single();
+            list.HoveredItem = row;
+            if(statusBar.Text != row.Text) throw new InvalidOperationException("The sub-list did not display the hovered row.");
+            list.Controls.Remove(row);
+            row.Dispose();
+            if(list.HoveredItem != null || statusBar.Text != MyStatusBar.DefaultText)
+                throw new InvalidOperationException("Removing the hovered row did not clear the sub-list status.");
+        }
+        finally
+        {
+            dictionaries[1] = previousDictionary;
+            if(hadShowFilePath) config.AddValue("General", "ShowFilePath", previousShowFilePath);
+            else config.RemoveKey("General", "ShowFilePath");
+            File.Delete(path);
+        }
+        Console.WriteLine("Detailed edit OK: bounded INI value loads without a write, explicit edits save, and hover removal resets status.");
+    }
+
+    private static void CheckRapidScroll()
+    {
+        using var form = new Form { ClientSize = new Size(560, 360), ShowInTaskbar = false };
+        using var viewport = new ScrollProbe { Dock = DockStyle.Fill, TabStop = true };
+        form.Controls.Add(viewport);
+        var list = new MyList(viewport);
+        var rows = Enumerable.Range(0, 64).Select(index => new MyListItem { Text = $"Scroll test {index}" }).ToArray();
+        list.AddItems(rows);
+        form.Show();
+        form.Update();
+        viewport.Focus();
+        var focused = form.ActiveControl;
+        list.HoveredItem = rows[0];
+        if(form.ActiveControl != focused) throw new InvalidOperationException("Hover moved keyboard focus during scrolling.");
+
+        int moves = 0, paints = 0;
+        list.LocationChanged += (_, _) => moves++;
+        foreach(var row in rows) row.Paint += (_, _) => paints++;
+        var start = viewport.AutoScrollPosition;
+        // Send one burst without pumping messages, as a backlog of native wheel messages can arrive.
+        for(int index = 0; index < 48; index++) viewport.Wheel(-60);
+        if(viewport.AutoScrollPosition != start) throw new InvalidOperationException("Wheel messages moved the viewport before the batch was applied.");
+        WaitForScroll(() => viewport.AutoScrollPosition.Y == -24 * 50.DpiZoom());
+        if(moves != 1 || paints == 0) throw new InvalidOperationException($"A wheel burst should move once and repaint child rows. Moves: {moves}, paints: {paints}.");
+
+        for(int index = 0; index < 24; index++) viewport.Wheel(120);
+        WaitForScroll(() => viewport.AutoScrollPosition.Y == 0);
+        if(viewport.AutoScrollPosition.Y != 0 || !list.Controls.Cast<Control>().SequenceEqual(rows))
+            throw new InvalidOperationException("Rapid scrolling changed row identity/order or did not return to the top.");
+        for(int index = 0; index < 60; index++) viewport.Wheel(120);
+        viewport.Wheel(-120);
+        WaitForScroll(() => viewport.AutoScrollPosition.Y == -50.DpiZoom());
+        form.Close();
+        Console.WriteLine("Rapid scroll OK: 48 native wheel messages batched into one move, child paint, reversal at boundary and row order.");
+    }
+
+    private static void WaitForScroll(Func<bool> reached)
+    {
+        var timeout = Stopwatch.StartNew();
+        while(!reached() && timeout.Elapsed < TimeSpan.FromSeconds(2))
+        {
+            Application.DoEvents();
+            System.Threading.Thread.Sleep(1);
+        }
+        if(!reached()) throw new InvalidOperationException("Wheel batch did not reach the expected scroll position.");
+    }
+
+    private sealed class ScrollProbe : MyListBox
+    {
+        internal void Wheel(int delta)
+        {
+            const int mouseWheel = 0x020A;
+            Point point = PointToScreen(new Point(10, 10));
+            var message = Message.Create(Handle, mouseWheel, (IntPtr)(delta << 16), (IntPtr)((point.Y << 16) | (point.X & 0xFFFF)));
+            WndProc(ref message);
         }
     }
 

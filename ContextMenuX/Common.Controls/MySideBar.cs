@@ -11,8 +11,9 @@ namespace ContextMenuX.Controls
         {
             this.Dock = DockStyle.Left;
             this.ItemHeight = 30.DpiZoom();
-            this.Font = SystemFonts.MenuFont;
-            this.Font = new Font(this.Font.FontFamily, this.Font.Size + 1F);
+            using Font menuFont = SystemFonts.MenuFont;
+            sidebarFont = new Font(menuFont.FontFamily, menuFont.Size + 1F);
+            this.Font = sidebarFont;
             this.ForeColor = Color.FromArgb(80, 80, 80);
             this.BackColor = Color.FromArgb(245, 245, 245);
             this.BackgroundImageLayout = ImageLayout.None;
@@ -97,6 +98,8 @@ namespace ContextMenuX.Controls
             Dock = DockStyle.Right,
             Width = 1,
         };
+        readonly Font sidebarFont;
+        Bitmap itemBackground;
 
         /// <summary>获取项目宽度</summary>
         public int GetItemWidth(string str)
@@ -107,27 +110,40 @@ namespace ContextMenuX.Controls
         /// <summary>绘制所有项目作为底图</summary>
         private void PaintItems()
         {
-            this.BackgroundImage = new Bitmap(Width, ItemHeight * ItemNames.Length);
-            using(Graphics g = Graphics.FromImage(BackgroundImage))
+            Bitmap next = null;
+            if(itemNames?.Length > 0 && Width > 0 && ItemHeight > 0)
             {
-                g.Clear(BackColor);
-                if(itemNames == null) return;
-                for(int i = 0; i < itemNames.Length; i++)
+                next = new Bitmap(Width, ItemHeight * itemNames.Length);
+                try
                 {
-                    if(itemNames[i] != null)
+                    using Graphics g = Graphics.FromImage(next);
+                    using var brush = new SolidBrush(ForeColor);
+                    using var separator = new Pen(SeparatorColor);
+                    g.Clear(BackColor);
+                    float top = TopSpace + VerticalSpace;
+                    for(int i = 0; i < itemNames.Length; i++)
                     {
-                        g.DrawString(itemNames[i], Font, new SolidBrush(ForeColor),
-                            new PointF(HorizontalSpace, TopSpace + i * ItemHeight + VerticalSpace));
-                    }
-                    else
-                    {
-                        g.DrawLine(new Pen(SeparatorColor),
-                            new PointF(HorizontalSpace, TopSpace + (i + 0.5F) * ItemHeight),
-                            new PointF(Width - HorizontalSpace, TopSpace + (i + 0.5F) * ItemHeight)
-                        );
+                        if(itemNames[i] != null)
+                        {
+                            g.DrawString(itemNames[i], Font, brush, new PointF(HorizontalSpace, top + i * ItemHeight));
+                        }
+                        else
+                        {
+                            float separatorY = TopSpace + (i + 0.5F) * ItemHeight;
+                            g.DrawLine(separator, HorizontalSpace, separatorY, Width - HorizontalSpace, separatorY);
+                        }
                     }
                 }
+                catch
+                {
+                    next.Dispose();
+                    throw;
+                }
             }
+            Bitmap previous = itemBackground;
+            itemBackground = next;
+            this.BackgroundImage = next;
+            previous?.Dispose();
         }
 
         /// <summary>刷新选中的项目</summary>
@@ -143,9 +159,19 @@ namespace ContextMenuX.Controls
         private void PaintItem(object sender, PaintEventArgs e)
         {
             Control ctr = (Control)sender;
-            e.Graphics.DrawString(ctr.Text, Font,
-                new SolidBrush(ctr.ForeColor),
-                new PointF(HorizontalSpace, VerticalSpace));
+            using var brush = new SolidBrush(ctr.ForeColor);
+            e.Graphics.DrawString(ctr.Text, Font, brush, new PointF(HorizontalSpace, VerticalSpace));
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            base.Dispose(disposing);
+            if(disposing)
+            {
+                itemBackground?.Dispose();
+                itemBackground = null;
+                sidebarFont?.Dispose();
+            }
         }
 
         /// <summary>显示选中的项目</summary>

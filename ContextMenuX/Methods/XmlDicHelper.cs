@@ -39,20 +39,18 @@ namespace ContextMenuX.Methods
                 }
             }
 
-            void LoadDic(List<XmlDocument> dic, string webPath, string userPath, string defaultContent)
+            void LoadDic(List<XmlDocument> dic, string userPath, string defaultContent)
             {
-                if(!File.Exists(webPath)) File.WriteAllText(webPath, defaultContent, Encoding.Unicode);
+                var builtIn = new XmlDocument();
+                builtIn.LoadXml(defaultContent);
                 dic.Clear();
-                dic.Add(LoadXml(webPath));
+                dic.Add(builtIn);
                 dic.Add(LoadXml(userPath));
             }
 
-            LoadDic(UwpModeItemsDic, AppConfig.WebUwpModeItemsDic,
-                AppConfig.UserUwpModeItemsDic, Properties.Resources.UwpModeItemsDic);
-            LoadDic(EnhanceMenusDic, AppConfig.WebEnhanceMenusDic,
-                AppConfig.UserEnhanceMenusDic, Properties.Resources.EnhanceMenusDic);
-            LoadDic(DetailedEditDic, AppConfig.WebDetailedEditDic,
-                AppConfig.UserDetailedEditDic, Properties.Resources.DetailedEditDic);
+            LoadDic(UwpModeItemsDic, AppConfig.UserUwpModeItemsDic, Properties.Resources.UwpModeItemsDic);
+            LoadDic(EnhanceMenusDic, AppConfig.UserEnhanceMenusDic, Properties.Resources.EnhanceMenusDic);
+            LoadDic(DetailedEditDic, AppConfig.UserDetailedEditDic, Properties.Resources.DetailedEditDic);
 
             EnhanceMenuPathDic.Clear();
             for(int i = 0; i < 2; i++)

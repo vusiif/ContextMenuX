@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
 using System.Runtime.InteropServices;
@@ -13,26 +14,23 @@ namespace ContextMenuX.Methods
     /// 代码作者：雨少主（知乎）、volschin（Github）、蓝点lilac（转载、修改）
     /// 调用方法：var droper = new ElevatedFileDroper(control);
     /// droper.DragDrop += (sender, e) => MessageBox.Show(droper.DropFilePaths[0]);
-    /// 备注：此类只能生效一个实例，不能将control.AllowDrop设为true，droper.DragDrop与control.DragDrop不共存
+    /// 备注：不能将control.AllowDrop设为true，droper.DragDrop与control.DragDrop不共存
 
     public sealed class ElevatedFileDroper : IMessageFilter
     {
         [DllImport("user32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
-        private static extern bool ChangeWindowMessageFilterEx(IntPtr hWnd, uint message, ChangeFilterAction action, in ChangeFilterStruct pChangeFilterStruct);
-
-        [DllImport("user32.dll", SetLastError = true)]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        private static extern bool ChangeWindowMessageFilter(uint msg, ChangeWindowMessageFilterFlags flags);
+        private static extern bool ChangeWindowMessageFilterEx(IntPtr hWnd, uint message, uint action, ref ChangeFilterStruct status);
 
         [DllImport("shell32.dll", SetLastError = false)]
-        private static extern void DragAcceptFiles(IntPtr hWnd, bool fAccept);
+        private static extern void DragAcceptFiles(IntPtr hWnd, [MarshalAs(UnmanagedType.Bool)] bool accept);
 
         [DllImport("shell32.dll", SetLastError = false, CharSet = CharSet.Unicode)]
         private static extern uint DragQueryFile(IntPtr hWnd, uint iFile, StringBuilder lpszFile, int cch);
 
         [DllImport("shell32.dll", SetLastError = false)]
-        private static extern bool DragQueryPoint(IntPtr hDrop, out Point lppt);
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool DragQueryPoint(IntPtr hDrop, out Point point);
 
         [DllImport("shell32.dll", SetLastError = false)]
         private static extern void DragFinish(IntPtr hDrop);
@@ -41,42 +39,24 @@ namespace ContextMenuX.Methods
         struct ChangeFilterStruct
         {
             public uint CbSize;
-            public ChangeFilterStatu ExtStatus;
+            public uint ExtStatus;
         }
 
-        enum ChangeWindowMessageFilterFlags : uint
-        {
-            MSGFLT_ADD = 1,
-            MSGFLT_REMOVE = 2
-        }
-
-        enum ChangeFilterAction : uint
-        {
-            MSGFLT_RESET,
-            MSGFLT_ALLOW,
-            MSGFLT_DISALLOW
-        }
-
-        enum ChangeFilterStatu : uint
-        {
-            MSGFLTINFO_NONE,
-            MSGFLTINFO_ALREADYALLOWED_FORWND,
-            MSGFLTINFO_ALREADYDISALLOWED_FORWND,
-            MSGFLTINFO_ALLOWED_HIGHER
-        }
-
+        const uint MSGFLT_ALLOW = 1;
         const uint WM_COPYGLOBALDATA = 0x0049;
-        const uint WM_COPYDATA = 0x004A;
         const uint WM_DROPFILES = 0x0233;
+        private readonly Control target;
 
         public event EventHandler DragDrop;
-        public string[] DropFilePaths { get; private set; }
+        public string[] DropFilePaths { get; private set; } = Array.Empty<string>();
         public Point DropPoint { get; private set; }
 
         public ElevatedFileDroper(Control ctr)
         {
+            target = ctr ?? throw new ArgumentNullException(nameof(ctr));
             ctr.AllowDrop = false;
-            DragAcceptFiles(ctr.Handle, true);
+            if(ctr.IsHandleCreated) RegisterDropTarget();
+            ctr.HandleCreated += (sender, e) => RegisterDropTarget();
             Application.AddMessageFilter(this);
             ctr.Disposed += (sender, e) => Application.RemoveMessageFilter(this);
 
@@ -85,7 +65,7 @@ namespace ContextMenuX.Methods
                 double opacity = frm.Opacity;
                 frm.Paint += (sender, e) =>
                 {
-                    if(frm.Opacity != opacity)
+                    if(frm.IsHandleCreated && frm.Opacity != opacity)
                     {
                         //窗体透明度变化时需要重新注册接受文件拖拽标识符
                         DragAcceptFiles(ctr.Handle, true);
@@ -94,45 +74,42 @@ namespace ContextMenuX.Methods
                 };
             }
 
-            Version ver = Environment.OSVersion.Version;
-            bool isVistaOrHigher = ver >= new Version(6, 0);
-            bool isWin7OrHigher = ver >= new Version(6, 1);
-            var status = new ChangeFilterStruct { CbSize = 8 };
-            if(isVistaOrHigher)
+        }
+
+        private void RegisterDropTarget()
+        {
+            IntPtr handle = target.Handle;
+            foreach(uint message in new[] { WM_DROPFILES, WM_COPYGLOBALDATA })
             {
-                foreach(uint msg in new[] { WM_DROPFILES, WM_COPYGLOBALDATA, WM_COPYDATA })
-                {
-                    bool error = false;
-                    if(isWin7OrHigher)
-                    {
-                        error = !ChangeWindowMessageFilterEx(ctr.Handle, msg, ChangeFilterAction.MSGFLT_ALLOW, in status);
-                    }
-                    else
-                    {
-                        error = !ChangeWindowMessageFilter(msg, ChangeWindowMessageFilterFlags.MSGFLT_ADD);
-                    }
-                    if(error) throw new Win32Exception(Marshal.GetLastWin32Error());
-                }
+                var status = new ChangeFilterStruct { CbSize = (uint)Marshal.SizeOf<ChangeFilterStruct>() };
+                if(!ChangeWindowMessageFilterEx(handle, message, MSGFLT_ALLOW, ref status))
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
             }
+            DragAcceptFiles(handle, true);
         }
 
         public bool PreFilterMessage(ref Message m)
         {
-            if(m.Msg != WM_DROPFILES) return false;
-            IntPtr handle = m.WParam;
-            uint fileCount = DragQueryFile(handle, uint.MaxValue, null, 0);
-            string[] filePaths = new string[fileCount];
-            for(uint i = 0; i < fileCount; i++)
+            if(m.Msg != WM_DROPFILES || !target.IsHandleCreated || m.HWnd != target.Handle) return false;
+            IntPtr drop = m.WParam;
+            if(drop == IntPtr.Zero) return true;
+            var paths = new List<string>();
+            try
             {
-                StringBuilder sb = new StringBuilder(260);
-                uint result = DragQueryFile(handle, i, sb, sb.Capacity);
-                if(result > 0) filePaths[i] = sb.ToString();
+                uint fileCount = DragQueryFile(drop, uint.MaxValue, null, 0);
+                for(uint index = 0; index < fileCount; index++)
+                {
+                    uint length = DragQueryFile(drop, index, null, 0);
+                    if(length == 0 || length > 32767) continue;
+                    var path = new StringBuilder((int)length + 1);
+                    if(DragQueryFile(drop, index, path, path.Capacity) == length) paths.Add(path.ToString());
+                }
+                DragQueryPoint(drop, out Point point);
+                DropPoint = point;
             }
-            DragQueryPoint(handle, out Point point);
-            DragFinish(handle);
-            DropPoint = point;
-            DropFilePaths = filePaths;
-            DragDrop?.Invoke(this, null);
+            finally { DragFinish(drop); }
+            DropFilePaths = paths.ToArray();
+            if(DropFilePaths.Length > 0) DragDrop?.Invoke(this, EventArgs.Empty);
             return true;
         }
     }

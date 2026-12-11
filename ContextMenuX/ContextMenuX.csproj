@@ -18,6 +18,7 @@
     <CheckForOverflowUnderflow Condition="'$(Configuration)' == 'Debug'">true</CheckForOverflowUnderflow>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="..\ContextMenuX.ShellLauncher\ContextMenuX.ShellLauncher.csproj" />
     <!-- Settings is an unused, empty Framework settings wrapper; configuration uses INI files. -->
     <Compile Remove="Properties\Settings.Designer.cs" />
     <None Remove="App.config" />

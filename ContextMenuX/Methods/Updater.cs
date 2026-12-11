@@ -1,115 +1,64 @@
-﻿using ContextMenuX.Controls;
-using ContextMenuX.Methods;
+using ContextMenuX.Controls;
 using System;
-using System.IO;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
-using System.Xml;
 
 namespace ContextMenuX.Methods
 {
-    sealed class Updater
+    static class Updater
     {
-        /// <summary>定期检查更新</summary>
+        private static readonly SemaphoreSlim UpdateLock = new SemaphoreSlim(1);
+
         public static void PeriodicUpdate()
         {
-            int day = AppConfig.UpdateFrequency;
-            if(day == -1) return;//自动检测更新频率为-1则从不自动检查更新
-            //如果上次检测更新时间加上时间间隔早于或等于今天以前就进行更新操作
-            DateTime time = AppConfig.LastCheckUpdateTime.AddDays(day);
-            //time = DateTime.Today;//测试用
-            if(time <= DateTime.Today) Task.Run(() =>
-            {
-                try { Update(false); }
-                catch(Exception exception) { Trace.WriteLine(exception); }
-            });
+            int days = AppConfig.UpdateFrequency;
+            if(days != -1 && AppConfig.LastCheckUpdateTime.AddDays(days) <= DateTime.Today)
+                _ = UpdateAsync(false);
         }
 
-        /// <summary>更新程序以及程序字典</summary>
-        /// <param name="isManual">是否为手动点击更新</param>
-        public static void Update(bool isManual)
+        public static async Task UpdateAsync(bool isManual)
         {
-            AppConfig.LastCheckUpdateTime = DateTime.Today;
-            UpdateText(isManual);
-            UpdateApp(isManual);
+            await UpdateLock.WaitAsync();
+            try
+            {
+                AppConfig.LastCheckUpdateTime = DateTime.Today;
+                string directory = AppConfig.LangsDir;
+                string url = AppConfig.RequestUseGithub ? AppConfig.GithubLangsRawDir : AppConfig.GiteeLangsRawDir;
+                var result = await Task.Run(() => UpdateLanguages(directory, url));
+                if(!isManual) return;
+
+                if(result.Failed.Count > 0)
+                    AppMessageBox.Show(AppString.Message.WebDataReadFailed + "\r\n\r\n" + string.Join("\r\n", result.Failed));
+                if(result.Updated.Count > 0)
+                    AppMessageBox.Show(AppString.Message.DicUpdateSucceeded + "\r\n\r\n" + string.Join("\r\n", result.Updated),
+                        MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch(Exception exception)
+            {
+                Trace.WriteLine(exception);
+                if(isManual) AppMessageBox.Show(AppString.Message.WebDataReadFailed);
+            }
+            finally { UpdateLock.Release(); }
         }
 
-        /// <summary>更新程序</summary>
-        /// <param name="isManual">是否为手动点击更新</param>
-        private static void UpdateApp(bool isManual)
+        private static (List<string> Updated, List<string> Failed) UpdateLanguages(string directory, string url)
         {
-            // Upstream Framework executables cannot update a .NET 10 deployment.
-            if(isManual) AppMessageBox.Show(
-                "ContextMenuX .NET 10 暂不支持应用在线更新，请手动更新程序。",
-                MessageBoxButtons.OK, MessageBoxIcon.Information);
-        }
-        /// <summary>更新程序字典</summary>
-        /// <param name="isManual">是否为手动点击更新</param>
-        private static void UpdateText(bool isManual)
-        {
-            string dirUrl;
-            string[] filePaths;
-            void WriteFiles(string dirName, out string succeeded, out string failed)
+            var updated = new List<string>();
+            var failed = new List<string>();
+            foreach(string path in Directory.EnumerateFiles(directory, "*.ini"))
             {
-                succeeded = failed = "";
-                foreach(string filePath in filePaths)
+                string name = Path.GetFileName(path);
+                using(var client = new UAWebClient())
                 {
-                    using(UAWebClient client = new UAWebClient())
-                    {
-                        string fileUrl = $"{dirUrl}/{Path.GetFileName(filePath)}";
-                        bool flag = client.WebStringToFile(filePath, fileUrl);
-                        string item = "\r\n ● " + Path.GetFileName(filePath);
-                        if(flag) succeeded += item;
-                        else failed += item;
-                    }
+                    bool success = client.DownloadLanguage(path, $"{url}/{Uri.EscapeDataString(name)}");
+                    (success ? updated : failed).Add(name);
                 }
-                dirName = "\r\n\r\n" + dirName + ":";
-                if(succeeded != "") succeeded = dirName + succeeded;
-                if(failed != "") failed = dirName + failed;
             }
-
-            dirUrl = AppConfig.RequestUseGithub ? AppConfig.GithubTexts : AppConfig.GiteeTexts;
-            filePaths = new[]
-            {
-                AppConfig.WebGuidInfosDic, AppConfig.WebEnhanceMenusDic,
-                AppConfig.WebDetailedEditDic, AppConfig.WebUwpModeItemsDic
-            };
-            WriteFiles("Dictionaries", out string succeeded1, out string failed1);
-
-            dirUrl = AppConfig.RequestUseGithub ? AppConfig.GithubLangsRawDir : AppConfig.GiteeLangsRawDir;
-            filePaths = Directory.GetFiles(AppConfig.LangsDir, "*.ini");
-            WriteFiles("Languages", out string succeeded2, out string failed2);
-
-            if(isManual)
-            {
-                string failed = failed1 + failed2;
-                string succeeded = succeeded1 + succeeded2;
-                if(failed != "") AppMessageBox.Show(AppString.Message.WebDataReadFailed + failed);
-                if(succeeded != "") AppMessageBox.Show(AppString.Message.DicUpdateSucceeded + succeeded,
-                    MessageBoxButtons.OK, MessageBoxIcon.Information);
-            }
-        }
-
-        /// <summary>加工处理更新信息，去掉标题头</summary>
-        private static string MachinedInfo(string info)
-        {
-            string str = string.Empty;
-            string[] lines = info.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None);
-            for(int m = 0; m < lines.Length; m++)
-            {
-                string line = lines[m];
-                for(int n = 1; n <= 6; n++)
-                {
-                    if(line.StartsWith(new string('#', n) + ' '))
-                    {
-                        line = line.Substring(n + 1);
-                        break;
-                    }
-                }
-                str += line + "\r\n";
-            }
-            return str;
+            return (updated, failed);
         }
     }
 }

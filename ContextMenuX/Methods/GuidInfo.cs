@@ -27,7 +27,6 @@ namespace ContextMenuX.Methods
         }
 
         private static readonly IniWriter UserDic = new IniWriter(AppConfig.UserGuidInfosDic);
-        private static readonly IniReader WebDic = new IniReader(AppConfig.WebGuidInfosDic);
         private static readonly IniReader AppDic = new IniReader(new StringBuilder(Properties.Resources.GuidInfosDic));
         private static readonly Dictionary<Guid, IconLocation> IconLocationDic = new Dictionary<Guid, IconLocation>();
         private static readonly Dictionary<Guid, string> ItemTextDic = new Dictionary<Guid, string>();
@@ -39,7 +38,6 @@ namespace ContextMenuX.Methods
         /// <summary>重新加载字典</summary>
         public static void ReloadDics()
         {
-            WebDic.LoadFile(AppConfig.WebGuidInfosDic);
             IconLocationDic.Clear();
             ItemTextDic.Clear();
             ItemImageDic.Clear();
@@ -64,7 +62,6 @@ namespace ContextMenuX.Methods
             string section = guid.ToString();
             value = UserDic.GetValue(section, key);
             if(value != string.Empty) return true;
-            if(WebDic.TryGetValue(section, key, out value)) return true;
             if(AppDic.TryGetValue(section, key, out value)) return true;
             return false;
         }

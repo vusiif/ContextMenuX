@@ -29,6 +29,7 @@ namespace ContextMenuX.Controls
             {
                 if(!AppConfig.ShowFilePath) return;
                 MyListItem item = myList.HoveredItem;
+                if(item == null) { statusBar.Text = MyStatusBar.DefaultText; return; }
                 foreach(string prop in new[] { "ItemFilePath", "RegPath", "GroupPath" })
                 {
                     string path = item.GetType().GetProperty(prop)?.GetValue(item, null)?.ToString();

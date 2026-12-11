@@ -120,7 +120,7 @@ namespace ContextMenuX.Controls
                                         KeyName = keyName,
                                         DefaultValue = defaultValue,
                                         MaxValue = maxValue,
-                                        MinValue = maxValue
+                                        MinValue = minValue
                                     };
                                     ruleItem = new NumberIniRuleItem(rule, info);
                                 }

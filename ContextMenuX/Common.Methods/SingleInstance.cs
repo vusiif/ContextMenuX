@@ -1,9 +1,9 @@
-﻿using System;
-using System.Collections.Generic;
+using System;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
-using System.Text;
+using System.Globalization;
 using System.Windows.Forms;
 
 namespace ContextMenuX.Methods
@@ -41,54 +41,24 @@ namespace ContextMenuX.Methods
         }
 
         /// <summary>重启单实例程序</summary>
-        /// <param name="args">重启程序时传入参数</param>
-        /// <param name="updatePath">用于更新程序的新版本文件路径，为null则为普通重启</param>
-        public static void Restart(string[] args = null, string updatePath = null)
+        public static void Restart()
         {
-            string appPath = Application.ExecutablePath;
-            string command = appPath;
-            if(args != null && args.Length > 0) command += "," + string.Join(" ", args);
-            List<string> contents = new List<string>();
-            //vbs命令逐行执行不等待，故加些代码确定上一条命令执行是否完成
-            contents.AddRange(new[]
+            using var current = Process.GetCurrentProcess();
+            var start = new ProcessStartInfo(Path.Combine(Application.StartupPath, ShellCommand.LauncherFileName))
             {
-                "On Error Resume Next",
-                "WScript.Sleep 1000",//等待程序结束
-                "Dim wsh, fso",
-                "Set wsh = CreateObject(\"WScript.Shell\")",
-                "Set fso = CreateObject(\"Scripting.FileSystemObject\")",
-            });
-
-            if(File.Exists(updatePath))
+                UseShellExecute = false
+            };
+            start.ArgumentList.Add(ShellCommand.RestartSwitch);
+            start.ArgumentList.Add(current.Id.ToString(CultureInfo.InvariantCulture));
+            start.ArgumentList.Add(current.StartTime.ToUniversalTime().Ticks.ToString(CultureInfo.InvariantCulture));
+            start.ArgumentList.Add(Application.ExecutablePath);
+            using Process launcher = Process.Start(start);
+            var exit = new CancelEventArgs();
+            Application.Exit(exit);
+            if(exit.Cancel && launcher != null && !launcher.HasExited)
             {
-                contents.AddRange(new[]
-                {
-                    $"fso.DeleteFile \"{appPath}\"",
-                    $"Do While fso.FileExists(\"{appPath}\")",
-                        "WScript.Sleep 100",
-                    "Loop",//确定文件删除完成
-                    $"fso.MoveFile \"{updatePath}\",\"{appPath}\"",//更新文件
-                    $"Do While fso.FileExists(\"{updatePath}\")",//确定文件已被移动
-                        "WScript.Sleep 100",
-                    $"Loop",
-                });
-            }
-            contents.AddRange(new[]
-            {
-                $"wsh.Run \"{command}\"",
-                "fso.DeleteFile(WScript.ScriptFullName)",//vbs自删命令
-                "Set wsh = Nothing",
-                "Set fso = Nothing",
-            });
-
-            string vbsPath = Path.GetTempPath() + Guid.NewGuid() + ".vbs";
-            File.WriteAllLines(vbsPath, contents.ToArray(), Encoding.Unicode);
-            Application.Exit();
-            using(Process process = new Process())
-            {
-                process.StartInfo.FileName = "wscript.exe";
-                process.StartInfo.Arguments = vbsPath;
-                process.Start();
+                try { launcher.Kill(); }
+                catch(InvalidOperationException) { }
             }
         }
     }

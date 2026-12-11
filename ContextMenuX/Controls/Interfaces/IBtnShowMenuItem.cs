@@ -16,12 +16,12 @@ namespace ContextMenuX.Controls.Interfaces
         {
             item.ContextMenuStrip = new ContextMenuStrip();
             ((MyListItem)item).AddCtr(this);
-            bool isShow = false;
             this.MouseDown += (sender, e) =>
             {
-                if(!isShow) item.ContextMenuStrip.Show(this, 0, Height);
-                else item.ContextMenuStrip.Close();
-                isShow = !isShow;
+                ContextMenuStrip menu = item.ContextMenuStrip;
+                if(menu == null || menu.IsDisposed) return;
+                if(menu.Visible) menu.Close();
+                else menu.Show(this, 0, Height);
             };
         }
     }

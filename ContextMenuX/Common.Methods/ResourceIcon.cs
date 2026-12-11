@@ -9,20 +9,24 @@ namespace ContextMenuX.Methods
 {
     public static class ResourceIcon
     {
+        private const uint LoadLibraryAsDataFile = 0x00000002;
+        private const uint LoadLibraryAsImageResource = 0x00000020;
+        private const uint ImageIcon = 1;
+
         [DllImport("shell32.dll", CharSet = CharSet.Auto)]
         private static extern int ExtractIconEx(string lpFileName, int nIconIndex, IntPtr[] phIconLarge, IntPtr[] phIconSmall, uint nIcons);
 
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool DestroyIcon(IntPtr hIcon);
 
-        [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true, BestFitMapping = false, ThrowOnUnmappableChar = true)]
-        private static extern IntPtr LoadLibrary(string lpLibFileName);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr LoadLibraryEx(string fileName, IntPtr file, uint flags);
 
         [DllImport("kernel32.dll")]
         private static extern bool FreeLibrary(IntPtr hLibModule);
 
-        [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Auto)]
-        private static extern IntPtr LoadImage(IntPtr hInst, string lpFileName, uint uType, int cx, int cy, uint fuLoad);
+        [DllImport("user32.dll", EntryPoint = "LoadImageW", ExactSpelling = true, SetLastError = true)]
+        private static extern IntPtr LoadImage(IntPtr module, IntPtr resourceId, uint type, int width, int height, uint flags);
 
         [DllImport("shell32.dll", SetLastError = true, CharSet = CharSet.Auto)]
         private static extern IntPtr SHGetFileInfo(string pszPath, uint dwFileAttributes, ref SHFILEINFO psfi, uint cbFileInfo, FileInfoFlags uFlags);
@@ -88,10 +92,7 @@ namespace ContextMenuX.Methods
         {
             SHFILEINFO info = new SHFILEINFO();
             IntPtr hInfo = SHGetFileInfo(filePath, 0, ref info, (uint)Marshal.SizeOf(info), flags);
-            if(hInfo.Equals(IntPtr.Zero)) return null;
-            Icon icon = (Icon)Icon.FromHandle(info.hIcon).Clone();
-            DestroyIcon(info.hIcon); //释放资源
-            return icon;
+            return CloneIcon(info.hIcon, hInfo != IntPtr.Zero);
         }
 
         /// <summary>获取指定位置的图标</summary>
@@ -108,6 +109,9 @@ namespace ContextMenuX.Methods
         /// <param name="iconIndex">返回图标索引</param>
         /// <returns>获取到的图标</returns>
         public static Icon GetIcon(string iconLocation, out string iconPath, out int iconIndex)
+            => GetIcon(iconLocation, out iconPath, out iconIndex, true);
+
+        private static Icon GetIcon(string iconLocation, out string iconPath, out int iconIndex, bool followShellReplacement)
         {
             iconIndex = 0; iconPath = null;
             if(iconLocation.IsNullOrWhiteSpace()) return null;
@@ -123,7 +127,7 @@ namespace ContextMenuX.Methods
                     iconPath = flag ? iconLocation.Substring(0, index) : null;
                 }
             }
-            return GetIcon(iconPath, iconIndex);
+            return GetIcon(iconPath, iconIndex, followShellReplacement);
         }
 
         /// <summary>获取指定文件中指定索引的图标</summary>
@@ -131,32 +135,52 @@ namespace ContextMenuX.Methods
         /// <param name="iconIndex">图标索引</param>
         /// <returns>获取到的图标</returns>
         public static Icon GetIcon(string iconPath, int iconIndex)
+            => GetIcon(iconPath, iconIndex, true);
+
+        private static Icon GetIcon(string iconPath, int iconIndex, bool followShellReplacement)
         {
-            Icon icon = null;
-            if(iconPath.IsNullOrWhiteSpace()) return icon;
+            if(iconPath.IsNullOrWhiteSpace()) return null;
             iconPath = Environment.ExpandEnvironmentVariables(iconPath).Replace("\"", "");
 
-            if(Path.GetFileName(iconPath).ToLower() == "shell32.dll")
+            if(string.Equals(Path.GetFileName(iconPath), "shell32.dll", StringComparison.OrdinalIgnoreCase))
             {
-                iconPath = "shell32.dll";//系统强制文件重定向
-                icon = GetReplacedShellIcon(iconIndex);//注册表图标重定向
-                if(icon != null) return icon;
+                iconPath = Path.Combine(Environment.SystemDirectory, "shell32.dll");
+                if(followShellReplacement)
+                {
+                    Icon icon = GetReplacedShellIcon(iconIndex);
+                    if(icon != null) return icon;
+                }
             }
 
-            IntPtr hInst = IntPtr.Zero;
-            IntPtr[] hIcons = new[] { IntPtr.Zero };
-            //iconIndex为负数就是指定资源标识符, 为正数就是该图标在资源文件中的顺序序号, 为-1时不能使用ExtractIconEx提取图标
-            if(iconIndex == -1)
+            if(iconIndex != -1)
             {
-                hInst = LoadLibrary(iconPath);
-                hIcons[0] = LoadImage(hInst, "#1", 1, SystemInformation.IconSize.Width, SystemInformation.IconSize.Height, 0);
+                IntPtr[] icons = new[] { IntPtr.Zero };
+                ExtractIconEx(iconPath, iconIndex, icons, null, 1);
+                return CloneIcon(icons[0]);
             }
-            else ExtractIconEx(iconPath, iconIndex, hIcons, null, 1);
 
-            try { icon = (Icon)Icon.FromHandle(hIcons[0]).Clone(); }
-            catch { icon = null; }
-            finally { DestroyIcon(hIcons[0]); FreeLibrary(hInst); }//释放资源
-            return icon;
+            // ExtractIconEx uses -1 to count icons, so extract resource ID 1 directly.
+            IntPtr module = LoadLibraryEx(iconPath, IntPtr.Zero, LoadLibraryAsDataFile | LoadLibraryAsImageResource);
+            if(module == IntPtr.Zero) return null;
+            try
+            {
+                Size size = SystemInformation.IconSize;
+                return CloneIcon(LoadImage(module, (IntPtr)1, ImageIcon, size.Width, size.Height, 0));
+            }
+            finally { FreeLibrary(module); }
+        }
+
+        private static Icon CloneIcon(IntPtr handle, bool success = true)
+        {
+            if(handle == IntPtr.Zero) return null;
+            try
+            {
+                if(!success) return null;
+                using Icon borrowed = Icon.FromHandle(handle);
+                return (Icon)borrowed.Clone();
+            }
+            catch(ArgumentException) { return null; }
+            finally { DestroyIcon(handle); }
         }
 
         private const string ShellIconPath = @"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Icons";
@@ -166,8 +190,8 @@ namespace ContextMenuX.Methods
         public static Icon GetReplacedShellIcon(int iconIndex)
         {
             string iconLocation = Registry.GetValue(ShellIconPath, iconIndex.ToString(), null)?.ToString();
-            if(iconLocation != null) return GetIcon(iconLocation) ?? GetIcon("imageres.dll", 2);
-            else return null;
+            if(iconLocation == null) return null;
+            return GetIcon(iconLocation, out _, out _, false) ?? GetIcon("imageres.dll", 2);
         }
     }
 }
