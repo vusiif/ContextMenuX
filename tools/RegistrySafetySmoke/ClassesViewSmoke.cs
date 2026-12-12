@@ -19,6 +19,14 @@ internal static class ClassesViewSmoke
             throw new IOException("Test class already exists.");
 
         var ops = new RegistryTreeOperations(Path.Combine(output, view + "-classes-backups"), view);
+        var other = new RegistryTreeOperations(Path.Combine(output, view + "-wrong-view"),
+            view == RegistryView.Registry32 ? RegistryView.Registry64 : RegistryView.Registry32);
+        void RefuseWrongView(Action restore)
+        {
+            try { restore(); }
+            catch(InvalidOperationException) { return; }
+            throw new InvalidOperationException("A backup was accepted in the wrong registry view.");
+        }
         string logical = @"HKEY_CLASSES_ROOT\" + name;
         string verb = @"\shell\FixtureVerb", disabled = @"\shell\-FixtureVerb";
         string physical = UserRoot(id) + verb;
@@ -27,12 +35,19 @@ internal static class ClassesViewSmoke
         try
         {
             string created = ops.CreateTree(logical + verb, RegistryTreeOperations.CreateMenuPlan("Fixture menu", command, false));
+            RefuseWrongView(() => other.UndoCreation(created));
+            Check(Exists(user, relative + verb) && !Directory.Exists(other.BackupDirectory),
+                "Wrong-view creation undo is rejected before touching the registration");
             var info = RegistryTreeOperations.InspectBackup(created);
             using(var key = merged.OpenSubKey(name + verb + @"\command"))
                 Check(info.Source == physical && info.View == view && (string?)key?.GetValue("") == command && !Exists(machine, relative),
                     "HKCR creation resolves to user Classes and is visible through the requested merged view");
 
             string edited = ops.SetValue(logical + verb, "MUIVerb", "Edited menu");
+            RefuseWrongView(() => other.RestoreValue(edited));
+            RefuseWrongView(() => other.RestoreValueToNewKey(edited, physical + "Copy"));
+            Check(!Exists(user, relative + verb + "Copy") && !Directory.Exists(other.BackupDirectory),
+                "Wrong-view original and new-target value restores are refused before writes");
             using(var key = user.OpenSubKey(relative + verb))
                 Check(RegistryTreeOperations.InspectBackup(edited).Source == physical && (string?)key?.GetValue("MUIVerb") == "Edited menu",
                     "HKCR value edit records the physical user Classes location");
@@ -69,6 +84,9 @@ internal static class ClassesViewSmoke
             string deleted = ops.Delete(logical + verb, true);
             Check(!Exists(merged, name + verb) && RegistryTreeOperations.InspectBackup(deleted).Source == physical,
                 "HKCR deletion removes the fixture verb and preserves a physical restore record");
+            RefuseWrongView(() => other.RestoreData(deleted, physical));
+            Check(!Exists(user, relative + verb) && !Directory.Exists(other.BackupDirectory),
+                "Wrong-view tree restore is refused even for a shared Classes path");
             ops.RestoreData(deleted, physical);
             using(var key = merged.OpenSubKey(name + verb + @"\command"))
                 Check((string?)key?.GetValue("") == command && !Exists(machine, relative), "restore to user Classes is visible through HKCR without a machine registration");

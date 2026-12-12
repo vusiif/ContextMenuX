@@ -44,7 +44,10 @@ namespace ContextMenuX.Controls
 
         public ShellExItem(Guid guid, string regPath)
         {
-            InitializeComponents();
+            BtnShowMenu = new MenuButton(this, InitializeMenu);
+            ChkVisible = new VisibleCheckBox(this);
+            ChkVisible.PreCheckChanging += TryProtectOpenItem;
+            BtnDetailedEdit = new DetailedEditButton(this);
             this.Guid = guid;
             this.RegPath = regPath;
         }
@@ -91,8 +94,10 @@ namespace ContextMenuX.Controls
             }
             set
             {
-                RegistryEx.MoveTo(RegPath, BackupPath);
-                RegPath = BackupPath;
+                if(value == ItemVisible) return;
+                string destination = BackupPath;
+                RegistryEx.MoveHandler(RegPath, destination, Guid);
+                RegPath = destination;
             }
         }
 
@@ -107,13 +112,9 @@ namespace ContextMenuX.Controls
         public RegExportMenuItem TsiRegExport { get; set; }
         public HandleGuidMenuItem TsiHandleGuid { get; set; }
 
-        readonly ToolStripMenuItem TsiDetails = new ToolStripMenuItem(AppString.Menu.Details);
-
-        private void InitializeComponents()
+        private void InitializeMenu()
         {
-            BtnShowMenu = new MenuButton(this);
-            ChkVisible = new VisibleCheckBox(this);
-            BtnDetailedEdit = new DetailedEditButton(this);
+            var details = new ToolStripMenuItem(AppString.Menu.Details);
             TsiHandleGuid = new HandleGuidMenuItem(this);
             TsiSearch = new WebSearchMenuItem(this);
             TsiFileLocation = new FileLocationMenuItem(this);
@@ -123,13 +124,12 @@ namespace ContextMenuX.Controls
             TsiDeleteMe = new DeleteMeMenuItem(this);
 
             ContextMenuStrip.Items.AddRange(new ToolStripItem[] { TsiHandleGuid, new ToolStripSeparator(),
-                TsiDetails, new ToolStripSeparator(), TsiDeleteMe });
+                details, new ToolStripSeparator(), TsiDeleteMe });
 
-            TsiDetails.DropDownItems.AddRange(new ToolStripItem[] { TsiSearch, new ToolStripSeparator(),
+            details.DropDownItems.AddRange(new ToolStripItem[] { TsiSearch, new ToolStripSeparator(),
                 TsiFileProperties, TsiFileLocation, TsiRegLocation, TsiRegExport});
 
             ContextMenuStrip.Opening += (sender, e) => TsiDeleteMe.Enabled = !(Guid.Equals(LnkOpenGuid) && AppConfig.ProtectOpenItem);
-            ChkVisible.PreCheckChanging += TryProtectOpenItem;
         }
 
         public bool TryProtectOpenItem()
@@ -140,8 +140,7 @@ namespace ContextMenuX.Controls
 
         public void DeleteMe()
         {
-            RegistryEx.DeleteKeyTree(this.RegPath, true);
-            RegistryEx.DeleteKeyTree(this.BackupPath);
+            RegistryEx.DeleteHandler(RegPath, Guid);
         }
     }
 }

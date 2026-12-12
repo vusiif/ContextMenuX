@@ -30,9 +30,18 @@ namespace ContextMenuX.Controls
         /// <summary>菜单项目在菜单中出现的位置</summary>
         enum Positions { Default, Top, Bottom }
 
-        public ShellItem(string regPath)
+        // Submenu editors customize the menu immediately after construction.
+        public ShellItem(string regPath) : this(regPath, deferMenu: false) { }
+
+        internal ShellItem(string regPath, bool deferMenu)
         {
-            InitializeComponents();
+            BtnShowMenu = new MenuButton(this, deferMenu ? InitializeMenu : null);
+            ChkVisible = new VisibleCheckBox(this);
+            ChkVisible.PreCheckChanging += () => !ChkVisible.Checked || TryProtectOpenItem();
+            BtnSubItems.MouseDown += (sender, e) => ShowSubItems();
+            ToolTipBox.SetToolTip(BtnSubItems, AppString.Tip.EditSubItems);
+            this.AddCtr(BtnSubItems);
+            if(!deferMenu) InitializeMenu();
             this.RegPath = regPath;
         }
 
@@ -126,9 +135,7 @@ namespace ContextMenuX.Controls
             set
             {
                 if(!TryProtectOpenItem()) return;
-                if(value) RegistryEx.SetValue(RegPath, "ShowAsDisabledIfHidden", "");
-                else RegistryEx.DeleteValue(RegPath, "ShowAsDisabledIfHidden");
-                if(value && !ItemVisible) ItemVisible = false;
+                SetVisibility(ItemVisible, value);
             }
         }
 
@@ -164,76 +171,25 @@ namespace ContextMenuX.Controls
             }
         }
 
+        private void SetVisibility(bool visible, bool? showDisabled = null) =>
+            RegistryEx.SetShellVisibility(RegPath, visible, IsSubItem,
+                RegPath.StartsWith(OpenInNewWindowPath, StringComparison.OrdinalIgnoreCase), showDisabled);
+
         public bool ItemVisible
         {
             get
             {
-                if(WinOsVersion.Current >= WinOsVersion.Win10_1703)
-                {
-                    //HideBasedOnVelocityId键值仅适用于Win10系统1703以上版本
-                    if(Convert.ToInt32(Registry.GetValue(RegPath, "HideBasedOnVelocityId", 0)) == 0x639bc8) return false;
-                }
-                if(!IsSubItem)
-                {
-                    //LegacyDisable和ProgrammaticAccessOnly键值不适用于子菜单
-                    if(Registry.GetValue(RegPath, "LegacyDisable", null) != null) return false;
-                    if(Registry.GetValue(RegPath, "ProgrammaticAccessOnly", null) != null) return false;
-                    //CommandFlags键值不适用于Vista系统，子菜单中该键值我用来做分割线键值
-                    if(WinOsVersion.Current > WinOsVersion.Vista && Convert.ToInt32(Registry.GetValue(RegPath, "CommandFlags", 0)) % 16 >= 8) return false;
-                }
-                return true;
+                if(WinOsVersion.Current >= WinOsVersion.Win10_1703
+                    && Registry.GetValue(RegPath, "HideBasedOnVelocityId", null) is int id
+                    && id == RegistryTreeOperations.HiddenVelocityId) return false;
+                if(IsSubItem) return true;
+                if(Registry.GetValue(RegPath, "LegacyDisable", null) != null) return false;
+                if(Registry.GetValue(RegPath, "ProgrammaticAccessOnly", null) != null) return false;
+                return WinOsVersion.Current <= WinOsVersion.Vista
+                    || Registry.GetValue(RegPath, "CommandFlags", null) is not int flags
+                    || (flags & RegistryTreeOperations.HiddenCommandFlag) == 0;
             }
-            set
-            {
-                try
-                {
-                    void DeleteSomeValues()
-                    {
-                        RegistryEx.DeleteValue(RegPath, "LegacyDisable");
-                        RegistryEx.DeleteValue(RegPath, "ProgrammaticAccessOnly");
-                        if(WinOsVersion.Current > WinOsVersion.Vista && Convert.ToInt32(Registry.GetValue(RegPath, "CommandFlags", 0)) % 16 >= 8)
-                        {
-                            RegistryEx.DeleteValue(RegPath, "CommandFlags");
-                        }
-                    };
-
-                    if(value)
-                    {
-                        RegistryEx.DeleteValue(RegPath, "HideBasedOnVelocityId");
-                        DeleteSomeValues();
-                    }
-                    else
-                    {
-                        if(WinOsVersion.Current >= WinOsVersion.Win10_1703)
-                        {
-                            RegistryEx.SetValue(RegPath, "HideBasedOnVelocityId", 0x639bc8);
-                        }
-                        else
-                        {
-                            if(IsSubItem)
-                            {
-                                AppMessageBox.Show(AppString.Message.CannotHideSubItem);
-                                return;
-                            }
-                        }
-                        if(!IsSubItem)
-                        {
-                            //当LegaryDisable键值作用于文件夹-"在新窗口中打开"时
-                            //会导致点击任务栏explorer图标和 Win+E 快捷键错误访问
-                            if(!RegPath.StartsWith(OpenInNewWindowPath, StringComparison.OrdinalIgnoreCase))
-                            {
-                                RegistryEx.SetValue(RegPath, "LegacyDisable", "");
-                            }
-                            RegistryEx.SetValue(RegPath, "ProgrammaticAccessOnly", "");
-                        }
-                        if(ShowAsDisabledIfHidden) DeleteSomeValues();
-                    }
-                }
-                catch
-                {
-                    AppMessageBox.Show(AppString.Message.AuthorityProtection);
-                }
-            }
+            set => SetVisibility(value);
         }
 
         public string ItemText
@@ -368,26 +324,38 @@ namespace ContextMenuX.Controls
         public RegExportMenuItem TsiRegExport { get; set; }
 
         protected readonly PictureButton BtnSubItems = new PictureButton(AppImage.SubItems);
-        protected readonly ToolStripMenuItem TsiOtherAttributes = new ToolStripMenuItem(AppString.Menu.OtherAttributes);
-        readonly ToolStripMenuItem TsiItemIcon = new ToolStripMenuItem(AppString.Menu.ItemIcon);
-        readonly ToolStripMenuItem TsiDeleteIcon = new ToolStripMenuItem(AppString.Menu.DeleteIcon);
-        readonly ToolStripMenuItem TsiShieldIcon = new ToolStripMenuItem(AppString.Menu.ShieldIcon);
-        readonly ToolStripMenuItem TsiPosition = new ToolStripMenuItem(AppString.Menu.ItemPosition);
-        readonly ToolStripMenuItem TsiDefault = new ToolStripMenuItem(AppString.Menu.SetDefault);
-        readonly ToolStripMenuItem TsiSetTop = new ToolStripMenuItem(AppString.Menu.SetTop);
-        readonly ToolStripMenuItem TsiSetBottom = new ToolStripMenuItem(AppString.Menu.SetBottom);
-        readonly ToolStripMenuItem TsiOnlyWithShift = new ToolStripMenuItem(AppString.Menu.OnlyWithShift);
-        readonly ToolStripMenuItem TsiOnlyInExplorer = new ToolStripMenuItem(AppString.Menu.OnlyInExplorer);
-        readonly ToolStripMenuItem TsiNoWorkDir = new ToolStripMenuItem(AppString.Menu.NoWorkingDirectory);
-        readonly ToolStripMenuItem TsiNeverDefault = new ToolStripMenuItem(AppString.Menu.NeverDefault);
-        readonly ToolStripMenuItem TsiDetails = new ToolStripMenuItem(AppString.Menu.Details);
-        readonly ToolStripMenuItem TsiShowAsDisabled = new ToolStripMenuItem(AppString.Menu.ShowAsDisabledIfHidden);
-        readonly ToolStripMenuItem TsiClsidLocation = new ToolStripMenuItem(AppString.Menu.ClsidLocation);
+        ToolStripMenuItem TsiItemIcon;
+        ToolStripMenuItem TsiDeleteIcon;
+        ToolStripMenuItem TsiShieldIcon;
+        ToolStripMenuItem TsiPosition;
+        ToolStripMenuItem TsiDefault;
+        ToolStripMenuItem TsiSetTop;
+        ToolStripMenuItem TsiSetBottom;
+        ToolStripMenuItem TsiOnlyWithShift;
+        ToolStripMenuItem TsiOnlyInExplorer;
+        ToolStripMenuItem TsiNoWorkDir;
+        ToolStripMenuItem TsiNeverDefault;
+        ToolStripMenuItem TsiShowAsDisabled;
+        ToolStripMenuItem TsiClsidLocation;
 
-        private void InitializeComponents()
+        private void InitializeMenu()
         {
-            BtnShowMenu = new MenuButton(this);
-            ChkVisible = new VisibleCheckBox(this);
+            var attributes = new ToolStripMenuItem(AppString.Menu.OtherAttributes);
+            TsiItemIcon = new ToolStripMenuItem(AppString.Menu.ItemIcon);
+            TsiDeleteIcon = new ToolStripMenuItem(AppString.Menu.DeleteIcon);
+            TsiShieldIcon = new ToolStripMenuItem(AppString.Menu.ShieldIcon);
+            TsiPosition = new ToolStripMenuItem(AppString.Menu.ItemPosition);
+            TsiDefault = new ToolStripMenuItem(AppString.Menu.SetDefault);
+            TsiSetTop = new ToolStripMenuItem(AppString.Menu.SetTop);
+            TsiSetBottom = new ToolStripMenuItem(AppString.Menu.SetBottom);
+            TsiOnlyWithShift = new ToolStripMenuItem(AppString.Menu.OnlyWithShift);
+            TsiOnlyInExplorer = new ToolStripMenuItem(AppString.Menu.OnlyInExplorer);
+            TsiNoWorkDir = new ToolStripMenuItem(AppString.Menu.NoWorkingDirectory);
+            TsiNeverDefault = new ToolStripMenuItem(AppString.Menu.NeverDefault);
+            var details = new ToolStripMenuItem(AppString.Menu.Details);
+            TsiShowAsDisabled = new ToolStripMenuItem(AppString.Menu.ShowAsDisabledIfHidden);
+            TsiClsidLocation = new ToolStripMenuItem(AppString.Menu.ClsidLocation);
+
             TsiChangeText = new ChangeTextMenuItem(this);
             TsiChangeCommand = new ChangeCommandMenuItem(this);
             TsiChangeIcon = new ChangeIconMenuItem(this);
@@ -399,16 +367,16 @@ namespace ContextMenuX.Controls
             TsiDeleteMe = new DeleteMeMenuItem(this);
 
             ContextMenuStrip.Items.AddRange(new ToolStripItem[] { TsiChangeText, new ToolStripSeparator(), TsiItemIcon,
-                TsiPosition, TsiOtherAttributes, new ToolStripSeparator(), TsiDetails, new ToolStripSeparator(), TsiDeleteMe});
+                TsiPosition, attributes, new ToolStripSeparator(), details, new ToolStripSeparator(), TsiDeleteMe});
 
             TsiItemIcon.DropDownItems.AddRange(new ToolStripItem[] { TsiChangeIcon, TsiDeleteIcon, TsiShieldIcon });
 
             TsiPosition.DropDownItems.AddRange(new ToolStripItem[] { TsiDefault, TsiSetTop, TsiSetBottom });
 
-            TsiOtherAttributes.DropDownItems.AddRange(new ToolStripItem[] { TsiOnlyWithShift, TsiOnlyInExplorer,
+            attributes.DropDownItems.AddRange(new ToolStripItem[] { TsiOnlyWithShift, TsiOnlyInExplorer,
                 TsiNoWorkDir, TsiNeverDefault, TsiShowAsDisabled });
 
-            TsiDetails.DropDownItems.AddRange(new ToolStripItem[] { TsiSearch, new ToolStripSeparator(),
+            details.DropDownItems.AddRange(new ToolStripItem[] { TsiSearch, new ToolStripSeparator(),
                 TsiChangeCommand, TsiFileProperties, TsiFileLocation, TsiRegLocation, TsiRegExport, TsiClsidLocation});
 
             TsiDeleteIcon.Click += (sender, e) => DeleteIcon();
@@ -419,14 +387,18 @@ namespace ContextMenuX.Controls
             TsiOnlyWithShift.Click += (sender, e) => this.OnlyWithShift = !TsiOnlyWithShift.Checked;
             TsiNoWorkDir.Click += (sender, e) => this.NoWorkingDirectory = !TsiNoWorkDir.Checked;
             TsiNeverDefault.Click += (sender, e) => this.NeverDefault = !TsiNeverDefault.Checked;
-            TsiShowAsDisabled.Click += (sender, e) => this.ShowAsDisabledIfHidden = !TsiShowAsDisabled.Checked;
+            TsiShowAsDisabled.Click += (sender, e) =>
+            {
+                try { ShowAsDisabledIfHidden = !TsiShowAsDisabled.Checked; }
+                catch(Exception error)
+                {
+                    ChkVisible.Enabled = false;
+                    AppMessageBox.Show("菜单显示设置未完成，请刷新核对实际状态。\r\n" + error.Message);
+                }
+            };
             TsiClsidLocation.Click += (sender, e) => ExternalProgram.JumpRegEdit(GuidInfo.GetClsidPath(Guid), null, AppConfig.OpenMoreRegedit);
-            ChkVisible.PreCheckChanging += () => !ChkVisible.Checked || TryProtectOpenItem();
             ContextMenuStrip.Opening += (sender, e) => RefreshMenuItem();
-            BtnSubItems.MouseDown += (sender, e) => ShowSubItems();
             TsiShieldIcon.Click += (sender, e) => UseShieldIcon();
-            ToolTipBox.SetToolTip(BtnSubItems, AppString.Tip.EditSubItems);
-            this.AddCtr(BtnSubItems);
         }
 
         private void RefreshIcon()

@@ -127,6 +127,7 @@ namespace ContextMenuX.Controls
             get => SnKeyName.Equals(SnParts[0], StringComparison.OrdinalIgnoreCase);
             set
             {
+                if(value == ItemVisible) return;
                 RegistryEx.MoveTo(RegPath, BackupPath);
                 this.RegPath = BackupPath;
             }
@@ -335,19 +336,31 @@ namespace ContextMenuX.Controls
 
         private void MoveWithSeparator(bool isBefore)
         {
-            BeforeSeparator = isBefore;
-            ShellNewList list = (ShellNewList)this.Parent;
-            int index = list.GetItemIndex(list.Separator);
-            list.SetItemIndex(this, index);
-            if(ShellNewList.ShellNewLockItem.IsLocked) list.SaveSorting();
+            try
+            {
+                BeforeSeparator = isBefore;
+                Owner.SetItemIndex(this, Owner.GetItemIndex(Owner.Separator));
+                if(ShellNewList.ShellNewLockItem.IsLocked) Owner.SaveSorting();
+            }
+            catch(Exception error)
+            {
+                AppMessageBox.Show("分隔线位置和排序可能只保存了一部分，请刷新核对操作历史。\r\n" + error.Message);
+            }
         }
 
         public void DeleteMe()
         {
-            RegistryEx.DeleteKeyTree(this.RegPath);
-            RegistryEx.DeleteKeyTree(this.BackupPath);
-            this.Parent.Controls.Remove(this);
-            if(ShellNewList.ShellNewLockItem.IsLocked) Owner.SaveSorting();
+            RegistryEx.DeleteKeyTree(RegPath, true);
+            try
+            {
+                using var alternate = RegistryEx.GetRegistryKey(BackupPath);
+                if(alternate == null && ShellNewList.ShellNewLockItem.IsLocked)
+                    Owner.RemoveFromSorting(Extension);
+            }
+            catch(Exception error)
+            {
+                throw new IOException("已删除选中的新建菜单项，但排序缓存未能同步。\r\n" + error.Message, error);
+            }
         }
     }
 }

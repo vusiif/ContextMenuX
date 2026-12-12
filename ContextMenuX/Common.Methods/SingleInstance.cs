@@ -54,10 +54,14 @@ namespace ContextMenuX.Methods
         }
 
         /// <summary>重启单实例程序</summary>
-        public static void Restart()
+        public static void Restart() => Restart(null);
+
+        internal static string RestartHelper => Path.Combine(Application.StartupPath, ShellCommand.LauncherFileName);
+
+        internal static void Restart(Action afterExit)
         {
             using var current = Process.GetCurrentProcess();
-            var start = new ProcessStartInfo(Path.Combine(Application.StartupPath, ShellCommand.LauncherFileName))
+            var start = new ProcessStartInfo(RestartHelper)
             {
                 UseShellExecute = false
             };
@@ -65,10 +69,15 @@ namespace ContextMenuX.Methods
             start.ArgumentList.Add(current.Id.ToString(CultureInfo.InvariantCulture));
             start.ArgumentList.Add(current.StartTime.ToUniversalTime().Ticks.ToString(CultureInfo.InvariantCulture));
             start.ArgumentList.Add(Application.ExecutablePath);
-            using Process launcher = Process.Start(start);
+            using Process launcher = Process.Start(start) ?? throw new IOException("未能启动重启助手。");
             var exit = new CancelEventArgs();
             Application.Exit(exit);
-            if(exit.Cancel && launcher != null && !launcher.HasExited)
+            if(!exit.Cancel)
+            {
+                // FormClosing persists the window size in the old Config directory.
+                afterExit?.Invoke();
+            }
+            else if(!launcher.HasExited)
             {
                 try { launcher.Kill(); }
                 catch(InvalidOperationException) { }

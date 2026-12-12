@@ -19,6 +19,13 @@ namespace ContextMenuX.Methods
         public string DeleteValue(string path, string name, bool throwOnMissing = false) =>
             ChangeValue(path, CheckValueName(name), null, "DeleteValue", throwOnMissing);
 
+        internal void SetShellNewOrder(string path, string[] original, string[] order)
+        {
+            var expected = original == null ? null : EncodeValue("Classes", original, RegistryValueKind.MultiString);
+            ChangeValue(path, "Classes", EncodeValue("Classes", order, RegistryValueKind.MultiString), "SetValue",
+                checkExpected: true, expected: expected);
+        }
+
         internal void SetShellNewText(string path, string original, string text)
         {
             var expected = original == null ? null : EncodeValue("Data", original, RegistryValueKind.String);
@@ -127,7 +134,7 @@ namespace ContextMenuX.Methods
                 }
                 if(requireNewKey && existed) throw new IOException("恢复目标已存在，未覆盖。");
                 if(checkExpected && (!existed || !SameRegistryValue(before, expected)))
-                    throw new IOException("当前值已变化，未执行恢复。");
+                    throw new IOException("当前值或类型已变化，未写入。请刷新核对。");
                 if(after == null && before == null && throwOnMissing) throw new IOException("要删除的注册表值不存在。");
                 if(SameRegistryValue(before, after)) return null;
                 var tree = new Tree { SecurityDescriptor = security };

@@ -84,7 +84,7 @@ namespace ContextMenuX.Controls
 
         public void DeleteMe()
         {
-            RegistryEx.DeleteKeyTree(this.RegPath);
+            RegistryEx.DeleteKeyTree(RegPath, true);
         }
     }
 }

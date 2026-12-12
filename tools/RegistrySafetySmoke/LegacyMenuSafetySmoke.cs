@@ -43,6 +43,55 @@ internal static class LegacyMenuSafetySmoke
         new RegistryTreeOperations(backups).UndoCreation(uiRecord);
         using(var key = RegistryEx.GetRegistryKey(result)) check(key == null, "Actual IE form backend result is undoable");
 
+        void DeleteRow(string typeName, params object[] args)
+        {
+            var type = assembly.GetType("ContextMenuX.Controls." + typeName, true)!;
+            using var row = (Control)Activator.CreateInstance(type,
+                BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public, null, args, null)!;
+            type.GetMethod("DeleteMe")!.Invoke(row, null);
+        }
+        string unique = Guid.NewGuid().ToString("N");
+        string selectedIE = ie + @"\MenuExt\" + unique;
+        string otherIE = ie + @"\-MenuExt\" + unique;
+        using(var key = RegistryEx.GetRegistryKey(selectedIE, true, true)) key.SetValue("", script);
+        using(var key = RegistryEx.GetRegistryKey(otherIE, true, true)) key.SetValue("", "keep");
+        DeleteRow("IEItem", selectedIE);
+        check(Registry.GetValue(selectedIE, "", null) == null && (string?)Registry.GetValue(otherIE, "", null) == "keep",
+            "IE delete preserves the same-name inactive registration");
+
+        try
+        {
+            DeleteRow("IEItem", selectedIE);
+            throw new InvalidOperationException("Deleting a missing selected menu was reported as successful.");
+        }
+        catch(TargetInvocationException error) when(error.InnerException is IOException) { }
+        check((string?)Registry.GetValue(otherIE, "", null) == "keep",
+            "A missing selected IE registration does not redirect deletion to the surviving sibling");
+
+        string app = root + @"\Applications\notepad.exe";
+        string command = app + @"\shell\open\command";
+        string executable = Path.Combine(Environment.SystemDirectory, "notepad.exe");
+        using(var key = RegistryEx.GetRegistryKey(command, true, true)) key.SetValue("", "\"" + executable + "\" \"%1\"");
+        using(var key = RegistryEx.GetRegistryKey(app + @"\shell\print\command", true, true)) key.SetValue("", "keep");
+        using(var key = RegistryEx.GetRegistryKey(app, true)) key.SetValue("FriendlyAppName", "External");
+        DeleteRow("OpenWithItem", command, executable);
+        check(Registry.GetValue(command, "", null) == null && (string?)Registry.GetValue(app, "FriendlyAppName", null) == "External"
+            && (string?)Registry.GetValue(app + @"\shell\print\command", "", null) == "keep",
+            "OpenWith delete preserves other verbs and metadata when the selected verb becomes empty");
+
+        string ext = root + @"\FixtureExtension";
+        using(var key = RegistryEx.GetRegistryKey(ext + @"\ShellNew", true, true))
+        {
+            key.SetValue("NullFile", "");
+            key.SetValue("IconPath", "imageres.dll,-2");
+        }
+        using(var key = RegistryEx.GetRegistryKey(ext + @"\-ShellNew", true, true)) key.SetValue("Data", new byte[] { 42 });
+        using(var list = (MyList)Activator.CreateInstance(assembly.GetType("ContextMenuX.Controls.ShellNewList", true)!, true)!)
+            DeleteRow("ShellNewItem", list, ext + @"\ShellNew", false, "Fixture");
+        using(var key = RegistryEx.GetRegistryKey(ext + @"\ShellNew"))
+            check(key == null && Registry.GetValue(ext + @"\-ShellNew", "Data", null) is byte[] { Length: 1 } saved && saved[0] == 42,
+                "ShellNew delete preserves a same-name disabled binary template");
+
         string subPath = root + @"\PrivateSubmenu\Fallback Caption";
         using(var key = RegistryEx.GetRegistryKey(subPath, true, true)) key.SetValue("External", "keep");
         int historyCount = Directory.GetFiles(backups, "*.registry.json").Length;

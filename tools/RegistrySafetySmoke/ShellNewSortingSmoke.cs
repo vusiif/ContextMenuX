@@ -46,18 +46,42 @@ internal static class ShellNewSortingSmoke
                 "ShellNew sorting lock preserves the original DACL and adds only its owned rule");
             check(((string[])key.GetValue("Classes")!).SequenceEqual(second), "Locking stores the checked sorting order");
 
+            var setOrder = typeof(RegistryTreeOperations).GetMethod("SetShellNewOrder", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            void GuardedWrite(string[]? expected, string[] values)
+            {
+                try { setOrder.Invoke(operations, new object?[] { path, expected, values }); }
+                catch(TargetInvocationException error) when(error.InnerException != null)
+                {
+                    ExceptionDispatchInfo.Capture(error.InnerException).Throw();
+                }
+            }
+            int history = Directory.GetFiles(operations.BackupDirectory, "*.registry.json").Length;
+            Exception stale = Capture(() => Save(path, first, false, values => GuardedWrite(first, values)));
+            check(stale is IOException && ReadAcl(key) == lockedSddl && ((string[])key.GetValue("Classes")!).SequenceEqual(second)
+                && Directory.GetFiles(operations.BackupDirectory, "*.registry.json").Length == history,
+                "Stale ShellNew order refuses overwrite and restores the exact lock");
+            var merged = (string[])Invoke("ShellNewSorting", "MergeOrder",
+                new[] { ".alpha", ".unavailable", ".beta" }, new[] { ".BETA", ".alpha", ".new" })!;
+            check(merged.SequenceEqual(new[] { ".BETA", ".unavailable", ".alpha", ".new" }),
+                "ShellNew reorder preserves unlisted registrations and appends new entries");
             var injected = new IOException("injected sorting write failure");
             Exception failed = Capture(() => Save(path, first, false, _ => throw injected));
             check(ReferenceEquals(failed, injected) && ReadAcl(key) == lockedSddl &&
                 ((string[])key.GetValue("Classes")!).SequenceEqual(second),
                 "A failed sorting write restores the exact locked DACL and preserves the prior order");
 
-            Save(path, first, false, write);
+            Save(path, first, false, values => GuardedWrite(second, values));
             check(ReadAcl(key) == lockedSddl && ((string[])key.GetValue("Classes")!).SequenceEqual(first),
                 "A successful reorder restores the exact locked DACL after the guarded write");
             Invoke("ShellNewSorting", "Unlock", path);
             check(State(path) == "Unlocked" && ReadAcl(key) == originalSddl, "Unlock removes only the application rule");
 
+            key.SetValue("Classes", new byte[] { 0, 1, 2 }, RegistryValueKind.Binary);
+            Exception changedKind = Capture(() => Save(path, first, true, values => GuardedWrite(null, values)));
+            check(changedKind is IOException && key.GetValue("Classes") is byte[] bytes && bytes.SequenceEqual(new byte[] { 0, 1, 2 })
+                && key.GetValue("ContextMenuX.ShellNewSortLock") == null && ReadAcl(key) == originalSddl,
+                "Unexpected ShellNew cache type is preserved without leaving a provisional lock");
+            key.SetValue("Classes", first, RegistryValueKind.MultiString);
             Save(path, first, true, write);
             string changedSddl = "";
             Exception conflict = Capture(() => Save(path, second, false, _ =>

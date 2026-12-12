@@ -133,7 +133,9 @@ namespace ContextMenuX.Methods
             }
         }
 
-        public string Delete(string path, bool throwOnMissing = false)
+        public string Delete(string path, bool throwOnMissing = false) => DeleteChecked(path, throwOnMissing, null);
+
+        private string DeleteChecked(string path, bool throwOnMissing, Func<Tree, bool> expectedSource)
         {
             lock(Gate)
             {
@@ -145,6 +147,8 @@ namespace ContextMenuX.Methods
                 }
                 string physical = ResolveSource(path);
                 Tree tree = Capture(physical);
+                if(expectedSource != null && !expectedSource(tree))
+                    throw new IOException("源处理程序标识已变化，请刷新核对，未删除。");
                 string file = SaveBackup(new Backup { Operation = "Delete", Source = physical,
                     LogicalSource = path, View = View, Tree = tree });
                 try

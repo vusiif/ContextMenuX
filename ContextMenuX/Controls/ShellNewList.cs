@@ -3,11 +3,14 @@ using ContextMenuX.Methods;
 using ContextMenuX.Controls.Interfaces;
 using Microsoft.Win32;
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
 using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace ContextMenuX.Controls
@@ -18,76 +21,102 @@ namespace ContextMenuX.Controls
 
         public ShellNewSeparator Separator;
         private bool creatingItem;
+        private string[] loadedOrder;
 
         internal IEnumerable<object> LoadSteps()
         {
-            this.AddNewItem();
             var lockItem = new ShellNewLockItem(this);
             this.AddItem(lockItem);
-            Separator = new ShellNewSeparator();
-            this.AddItem(Separator);
-            List<string> extensions;
             bool isLocked = lockItem.ChkVisible.Checked;
-            if(isLocked && Registry.GetValue(ShellNewPath, "Classes", null) is string[] cached)
-                extensions = cached.ToList();
-            else
+            loadedOrder = lockItem.CanReadOrder
+                ? Registry.GetValue(ShellNewPath, "Classes", null) as string[] : null;
+            string[] cached = isLocked ? loadedOrder : null;
+            var matches = new ConcurrentQueue<NewMenuEntry>();
+            using var cancellation = new CancellationTokenSource();
+            CancellationToken token = cancellation.Token;
+            var scan = Task.Run(() => ScanExtensions(cached, matches, token), token);
+            try
             {
-                extensions = new List<string> { "Folder" };
-                using var classes = RegistryKey.OpenBaseKey(RegistryHive.ClassesRoot, RegistryView.Default);
-                extensions.AddRange(Array.FindAll(classes.GetSubKeyNames(), name => name.StartsWith(".")));
-                if(WinOsVersion.Current < WinOsVersion.Win10) extensions.Add("Briefcase");
+                this.AddNewItem();
+                Separator = new ShellNewSeparator();
+                this.AddItem(Separator);
+                // The worker owns all scan handles. Only immutable values cross to the UI.
+                while(!scan.IsCompleted || !matches.IsEmpty)
+                {
+                    if(!matches.TryDequeue(out var entry))
+                    {
+                        yield return scan;
+                        continue;
+                    }
+                    string friendly = ResourceString.GetDirectString(entry.FriendlyName);
+                    if(friendly.IsNullOrWhiteSpace() && entry.Fallback.IsNullOrWhiteSpace()) continue;
+                    string text = ShellNewItem.ResolveMenuText(entry.MenuText)
+                        ?? (string.IsNullOrEmpty(friendly) ? entry.Fallback : friendly);
+                    var item = new ShellNewItem(this, entry.Path, isLocked, text);
+                    if(item.BeforeSeparator) InsertItem(item, GetItemIndex(Separator));
+                    else AddItem(item);
+                    yield return null;
+                }
+                scan.GetAwaiter().GetResult();
+            }
+            finally
+            {
+                cancellation.Cancel();
+                // A cancelled page no longer has a consumer to observe a late scan error.
+                if(!scan.IsCompletedSuccessfully)
+                    _ = scan.ContinueWith(task => System.Diagnostics.Trace.WriteLine(task.Exception),
+                        CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+            }
+        }
+
+        private sealed record NewMenuEntry(string Path, string FriendlyName, string Fallback, string MenuText);
+
+        private static IEnumerable<string> GetExtensions(string[] cached, Func<string[]> enumerate)
+        {
+            if(cached != null)
+            {
+                // Preserve the saved order and membership, including an empty locked list.
+                var ordered = cached.ToList();
+                foreach(string fixedName in ShellNewItem.UnableSortExtensions)
+                {
+                    int index = ordered.FindIndex(name => string.Equals(name, fixedName, StringComparison.OrdinalIgnoreCase));
+                    if(index < 0) continue;
+                    ordered.RemoveAt(index);
+                    ordered.Insert(0, fixedName);
+                }
+                foreach(string name in ordered) yield return name;
+                yield break;
             }
 
-            foreach(string extension in ShellNewItem.UnableSortExtensions)
+            // Probe the fixed entries first so their rows can paint during HKCR enumeration.
+            foreach(string name in ShellNewItem.UnableSortExtensions.Reverse()) yield return name;
+            foreach(string name in enumerate())
+                if(name.StartsWith(".", StringComparison.Ordinal)
+                    && !ShellNewItem.UnableSortExtensions.Contains(name, StringComparer.OrdinalIgnoreCase))
+                    yield return name;
+            if(WinOsVersion.Current < WinOsVersion.Win10) yield return "Briefcase";
+        }
+
+        private static void ScanExtensions(string[] cached, ConcurrentQueue<NewMenuEntry> matches, CancellationToken token)
+        {
+            using var root = RegistryKey.OpenBaseKey(RegistryHive.ClassesRoot, RegistryView.Default);
+            foreach(string extension in GetExtensions(cached, root.GetSubKeyNames))
             {
-                int index = extensions.FindIndex(name => string.Equals(name, extension, StringComparison.OrdinalIgnoreCase));
-                if(index >= 0)
+                if(token.IsCancellationRequested) return;
+                using var extKey = root.OpenSubKey(extension);
+                string defaultOpenMode = extKey?.GetValue("")?.ToString();
+                if(string.IsNullOrEmpty(defaultOpenMode) || defaultOpenMode.Length > 255 || extKey.SubKeyCount == 0) continue;
+                using var typeKey = extKey.OpenSubKey(defaultOpenMode);
+                foreach(string part in ShellNewItem.SnParts)
                 {
-                    extensions.RemoveAt(index);
-                    extensions.Insert(0, extension);
-                }
-            }
-            using(RegistryKey root = RegistryKey.OpenBaseKey(RegistryHive.ClassesRoot, RegistryView.Default))
-            {
-                foreach(string extension in extensions)
-                {
-                    yield return null;
-                    using(RegistryKey extKey = root.OpenSubKey(extension))
-                    {
-                        string defaultOpenMode = extKey?.GetValue("")?.ToString();
-                        if(string.IsNullOrEmpty(defaultOpenMode) || defaultOpenMode.Length > 255 || extKey.SubKeyCount == 0) continue;
-                        using(RegistryKey tKey = extKey.OpenSubKey(defaultOpenMode))
-                        {
-                            foreach(string part in ShellNewItem.SnParts)
-                            {
-                                using(RegistryKey snKey = (tKey ?? extKey).OpenSubKey(part))
-                                {
-                                    if(snKey != null && snKey.GetValueNames().Any(name =>
-                                        ShellNewItem.EffectValueNames.Contains(name, StringComparer.OrdinalIgnoreCase)))
-                                    {
-                                        using var mode = root.OpenSubKey(defaultOpenMode);
-                                        if(mode == null) break;
-                                        string friendly = ResourceString.GetDirectString(mode.GetValue("FriendlyTypeName")?.ToString());
-                                        string fallback = friendly.IsNullOrWhiteSpace() ? mode.GetValue("")?.ToString() : null;
-                                        if(friendly.IsNullOrWhiteSpace() && fallback.IsNullOrWhiteSpace()) break;
-                                        string text = ShellNewItem.ResolveMenuText(snKey.GetValue("MenuText")?.ToString())
-                                            ?? (string.IsNullOrEmpty(friendly) ? fallback : friendly);
-                                        ShellNewItem item = new ShellNewItem(this, snKey.Name, isLocked, text);
-                                        if(item.BeforeSeparator)
-                                        {
-                                            int index2 = this.GetItemIndex(Separator);
-                                            this.InsertItem(item, index2);
-                                        }
-                                        else
-                                        {
-                                            this.AddItem(item);
-                                        }
-                                        break;
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    using var key = (typeKey ?? extKey).OpenSubKey(part);
+                    if(key == null || !key.GetValueNames().Any(name =>
+                        ShellNewItem.EffectValueNames.Contains(name, StringComparer.OrdinalIgnoreCase))) continue;
+                    using var mode = root.OpenSubKey(defaultOpenMode);
+                    if(mode != null)
+                        matches.Enqueue(new NewMenuEntry(key.Name, mode.GetValue("FriendlyTypeName")?.ToString(),
+                            mode.GetValue("")?.ToString(), key.GetValue("MenuText")?.ToString()));
+                    break;
                 }
             }
         }
@@ -107,7 +136,7 @@ namespace ContextMenuX.Controls
                 (order[source], order[destination]) = (order[destination], order[source]);
                 try
                 {
-                    ShellNewSorting.Save(ShellNewPath, order, false, WriteSortOrder);
+                    SaveOrder(ShellNewSorting.MergeOrder(loadedOrder, order), false);
                     this.SetItemIndex(shellNewItem, index);
                 }
                 catch(Exception exception)
@@ -130,18 +159,28 @@ namespace ContextMenuX.Controls
             return extensions.ToArray();
         }
 
-        private static void WriteSortOrder(string[] extensions) =>
-            RegistryEx.SetValue(ShellNewPath, "Classes", extensions, RegistryValueKind.MultiString);
+        private void SaveOrder(string[] order, bool enableLock)
+        {
+            ShellNewSorting.Save(ShellNewPath, order, enableLock,
+                values => RegistryEx.SetShellNewOrder(ShellNewPath, loadedOrder, values));
+            loadedOrder = order;
+        }
 
         public void SaveSorting() => SaveSorting(false);
 
         private void SaveSorting(bool enableLock) =>
-            ShellNewSorting.Save(ShellNewPath, GetSortOrder(), enableLock, WriteSortOrder);
+            SaveOrder(ShellNewSorting.MergeOrder(loadedOrder, GetSortOrder()), enableLock);
+
+        internal void RemoveFromSorting(string extension)
+        {
+            if(loadedOrder == null || !loadedOrder.Contains(extension, StringComparer.OrdinalIgnoreCase)) return;
+            SaveOrder(loadedOrder.Where(name => !name.Equals(extension, StringComparison.OrdinalIgnoreCase)).ToArray(), false);
+        }
 
         private void AddNewItem()
         {
             NewItem newItem = new NewItem();
-            this.AddItem(newItem);
+            this.InsertItem(newItem, 0);
             newItem.AddNewItem += async () =>
             {
                 if(creatingItem) return;
@@ -217,12 +256,15 @@ namespace ContextMenuX.Controls
 
         public sealed class ShellNewLockItem : MyListItem, IChkVisibleItem, IBtnShowMenuItem, ITsiWebSearchItem, ITsiRegPathItem
         {
+            internal bool CanReadOrder { get; }
+
             public ShellNewLockItem(ShellNewList list)
             {
                 this.Owner = list;
                 this.Image = AppImage.Lock;
                 ShellNewSortState state = ShellNewSorting.ReadState(ShellNewPath);
                 bool externalLock = state == ShellNewSortState.Unavailable;
+                CanReadOrder = !externalLock;
                 this.Text = externalLock ? AppString.Other.LockNewMenu + "（保留现有权限）" : AppString.Other.LockNewMenu;
                 BtnShowMenu = new MenuButton(this);
                 ChkVisible = new VisibleCheckBox(this) { Checked = state == ShellNewSortState.ManagedLock, Enabled = !externalLock };

@@ -78,6 +78,12 @@ namespace ContextMenuX.Methods
         public static void CreateShellNew(string extensionPath, string openMode, byte[] data) =>
             Operations().CreateShellNew(extensionPath, openMode, data);
 
+        internal static void SetShellVisibility(string path, bool visible, bool subItem, bool skipLegacy, bool? showDisabled) =>
+            Operations().SetShellVisibility(path, visible, subItem, skipLegacy, showDisabled);
+
+        internal static void SetShellNewOrder(string path, string[] original, string[] order) =>
+            Operations().SetShellNewOrder(path, original, order);
+
         internal static void SetShellNewText(string regPath, string original, string text) =>
             Operations().SetShellNewText(regPath, original, text);
 
@@ -90,6 +96,11 @@ namespace ContextMenuX.Methods
 
         internal static void SetExtensionBlocked(string[] paths, string name, bool blocked) =>
             Operations().SetExtensionBlocked(paths[0], paths[1], name, blocked);
+
+        internal static void MoveHandler(string source, string destination, Guid guid) =>
+            Operations().MoveHandler(source, destination, guid);
+
+        internal static void DeleteHandler(string path, Guid guid) => Operations().DeleteHandler(path, guid);
 
         public static bool IsShellExtensionVisible(string path, Guid guid) => Operations().IsShellExtensionVisible(path, guid);
         public static void SetShellExtensionVisible(string path, string name, Guid guid, bool visible) => Operations().SetShellExtensionVisible(path, name, guid, visible);

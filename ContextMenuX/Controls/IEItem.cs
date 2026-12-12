@@ -32,7 +32,7 @@ namespace ContextMenuX.Controls
         }
         public string ValueName => null;
         private string KeyName => RegistryEx.GetKeyName(RegPath);
-        private string BackupPath => $@"{IEList.IEPath}\{(ItemVisible ? MeParts[1] : MeParts[0])}\{KeyName}";
+        private string BackupPath => $@"{RegistryEx.GetParentPath(RegistryEx.GetParentPath(RegPath))}\{(ItemVisible ? MeParts[1] : MeParts[0])}\{KeyName}";
         private string MeKeyName => RegistryEx.GetKeyName(RegistryEx.GetParentPath(RegPath));
 
         public string ItemText
@@ -59,6 +59,7 @@ namespace ContextMenuX.Controls
             get => MeKeyName.Equals(MeParts[0], StringComparison.OrdinalIgnoreCase);
             set
             {
+                if(value == ItemVisible) return;
                 RegistryEx.MoveTo(RegPath, BackupPath);
                 RegPath = BackupPath;
             }
@@ -112,8 +113,7 @@ namespace ContextMenuX.Controls
 
         public void DeleteMe()
         {
-            RegistryEx.DeleteKeyTree(this.RegPath);
-            RegistryEx.DeleteKeyTree(this.BackupPath);
+            RegistryEx.DeleteKeyTree(RegPath, true);
         }
     }
 }

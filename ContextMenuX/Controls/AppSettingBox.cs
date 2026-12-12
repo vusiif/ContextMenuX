@@ -236,15 +236,24 @@ namespace ContextMenuX.Controls
         {
             string newPath = (cmbConfigDir.SelectedIndex == 0) ? AppConfig.AppDataConfigDir : AppConfig.AppConfigDir;
             if(newPath == AppConfig.ConfigDir) return;
-            if(AppMessageBox.Show(AppString.Message.RestartApp, MessageBoxButtons.OKCancel) != DialogResult.OK)
+            cmbConfigDir.SelectedIndex = AppConfig.SaveToAppDir ? 1 : 0;
+            try
             {
-                cmbConfigDir.SelectedIndex = AppConfig.SaveToAppDir ? 1 : 0;
+                Action migrate = DirectoryEx.PrepareConfigMigration(AppConfig.ConfigDir, newPath,
+                    SingleInstance.RestartHelper, out string archive);
+                string prompt = $"将配置、脚本和备份复制到：\r\n{newPath}\r\n\r\n校验通过后，原目录将保留为：\r\n{archive}"
+                    + "\r\n\r\n引用旧路径的菜单命令不会自动改写。\r\n" + AppString.Message.RestartApp;
+                if(AppMessageBox.Show(prompt, MessageBoxButtons.OKCancel) == DialogResult.OK)
+                {
+                    AppConfig.ConfigMigrationPending = true;
+                    try { SingleInstance.Restart(migrate); }
+                    finally { AppConfig.ConfigMigrationPending = false; }
+                }
             }
-            else
+            catch(Exception error)
             {
-                DirectoryEx.CopyTo(AppConfig.ConfigDir, newPath);
-                Directory.Delete(AppConfig.ConfigDir, true);
-                SingleInstance.Restart();
+                MessageBox.Show("配置目录切换未完成，请核对以下位置。\r\n" + error.Message,
+                    AppString.General.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
 

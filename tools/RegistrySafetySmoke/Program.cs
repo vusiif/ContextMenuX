@@ -141,6 +141,7 @@ internal static class Program
             EnhanceTreeSmoke.Run(Root, output, Check);
             ShellExtensionSmoke.Run(Root, output, Check);
             CheckDisplayRefreshDoesNotWrite();
+            ShellVisibilitySmoke.Run(Root, output, Check);
             if(classesView)
             {
                 ClassesViewSmoke.Run(Id, output, RegistryView.Registry64, Check);

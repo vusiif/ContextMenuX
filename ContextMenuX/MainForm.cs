@@ -268,7 +268,7 @@ namespace ContextMenuX
             loadTimer.Start();
         }
 
-        // Keep registry handles and controls on the UI thread. Yield between rows or XML groups.
+        // Create and update controls on the UI thread. Yield between rows or XML groups.
         private void LoadNextBatch(object sender, EventArgs e)
         {
             // Keep the timer running so elapsed work counts towards its interval.
@@ -284,7 +284,12 @@ namespace ContextMenuX
                 while(elapsed.ElapsedMilliseconds < 15)
                 {
                     if(steps != pendingSteps) return;
-                    if(steps.MoveNext()) continue;
+                    if(steps.MoveNext())
+                    {
+                        // No rows ready yet. Return to the message loop instead of polling in this batch.
+                        if(steps.Current is System.Threading.Tasks.Task) return;
+                        continue;
+                    }
                     if(steps != pendingSteps) return;
                     StopLoading();
                     SuspendMainBodyWhenMove = list.Controls.Count > 50;

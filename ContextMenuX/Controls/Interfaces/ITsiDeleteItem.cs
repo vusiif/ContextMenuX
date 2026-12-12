@@ -37,7 +37,9 @@ namespace ContextMenuX.Controls.Interfaces
                 {
                     if(item is ITsiRegDeleteItem regItem)
                     {
-                        if(AppMessageBox.Show("此操作会删除注册表项，并强制保存数据快照。数据恢复不自动还原权限。\r\n是否继续？",
+                        string selectedPath = regItem.RegPath;
+                        if(AppMessageBox.Show("将删除以下注册表项及其子项\r\n" + selectedPath +
+                            "\r\n\r\n删除前会保存数据快照。恢复数据时不会自动还原权限。\r\n是否继续？",
                             MessageBoxButtons.YesNo) != DialogResult.Yes) return;
                         if(AppConfig.AutoBackup)
                         {
@@ -45,8 +47,10 @@ namespace ContextMenuX.Controls.Interfaces
                             string time = DateTime.Now.ToString("HH.mm.ss") + "-" + Guid.NewGuid().ToString("N");
                             string filePath = $@"{AppConfig.BackupDir}\{date}\{ObjectPath.RemoveIllegalChars(regItem.Text)} - {time}.reg";
                             Directory.CreateDirectory(Path.GetDirectoryName(filePath));
-                            ExternalProgram.ExportRegistry(regItem.RegPath, filePath);
+                            ExternalProgram.ExportRegistry(selectedPath, filePath);
                         }
+                        if(listItem.IsDisposed || listItem.Parent != list || regItem.RegPath != selectedPath)
+                            throw new IOException("选中的项目已变化，请刷新后重试。");
                     }
                     else if(!(item is ICancelableDeleteItem) && AppMessageBox.Show(item is SendToItem || item is WinXItem
                         ? "删除前将备份文件和 desktop.ini，可在设置页查看文件历史与恢复。是否继续？" : AppString.Message.ConfirmDeletePermanently,
@@ -60,7 +64,7 @@ namespace ContextMenuX.Controls.Interfaces
                 catch(Exception exception)
                 {
                     if(exception is FileOperationException) this.Enabled = false;
-                    AppMessageBox.Show("删除未完成，列表保留当前项目。\r\n" + exception.Message);
+                    AppMessageBox.Show("删除未完成，请刷新核对实际状态和操作历史。\r\n" + exception.Message);
                     return;
                 }
                 list.Controls.Remove(listItem);

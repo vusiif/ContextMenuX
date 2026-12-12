@@ -56,7 +56,10 @@ namespace ContextMenuX.Methods
             }
         }
 
-        string MoveHandler(string source, string destination, Guid guid) =>
+        internal string DeleteHandler(string path, Guid guid) =>
+            DeleteChecked(path, true, tree => MatchesHandler(tree, RegistryEx.GetKeyName(path), guid));
+
+        internal string MoveHandler(string source, string destination, Guid guid) =>
             Transfer(source, destination, true, false, tree => MatchesHandler(tree, RegistryEx.GetKeyName(source), guid));
 
         static bool MatchesHandler(Tree tree, string name, Guid expected)

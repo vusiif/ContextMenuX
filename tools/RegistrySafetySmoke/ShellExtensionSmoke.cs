@@ -78,6 +78,34 @@ internal static class ShellExtensionSmoke
         check(states.Count(info => info.State == "Completed") == 1 && states.Count(info => info.State == "Failed") == 1
             && ops.IsShellExtensionVisible(partial, guid), "multi-handler failure retains per-move records and actual partially enabled state");
 
+        Type handlerType = typeof(RegistryTreeOperations).Assembly.GetType("ContextMenuX.Controls.ShellExItem", true)!;
+        foreach(string kind in new[] { "ContextMenuHandlers", "DragDropHandlers" })
+        {
+            string selected = root + @"\Selected\" + kind + @"\Entry";
+            string sibling = root + @"\Selected\-" + kind + @"\Entry";
+            Seed(selected, guid, "selected");
+            using var row = (Control)Activator.CreateInstance(handlerType, guid, selected)!;
+            var visible = handlerType.GetProperty("ItemVisible")!;
+            var delete = handlerType.GetMethod("DeleteMe")!;
+            Seed(selected, other, "changed");
+            void Refuse(Action action)
+            {
+                try { action(); }
+                catch(TargetInvocationException error) when(error.InnerException is IOException) { return; }
+                throw new InvalidOperationException("Stale handler row changed a replacement registration.");
+            }
+            Refuse(() => visible.SetValue(row, false));
+            Refuse(() => delete.Invoke(row, null));
+            check((string?)Registry.GetValue(selected, "", null) == other.ToString("B") && !Exists(sibling),
+                kind + " rejects stale toggle and deletion after GUID replacement");
+            Seed(selected, guid, "selected");
+            Seed(sibling, other, "preserved");
+            delete.Invoke(row, null);
+            check(!Exists(selected) && (string?)Registry.GetValue(sibling, "", null) == other.ToString("B")
+                && (string?)Registry.GetValue(sibling, "External", null) == "preserved",
+                kind + " deletes only the selected row, preserving a same-name disabled handler");
+        }
+
         Type itemType = typeof(RegistryTreeOperations).Assembly.GetType("ContextMenuX.Controls.EnhanceShellExItem", true)!;
         using(var control = (Control)Activator.CreateInstance(itemType, true)!)
         {

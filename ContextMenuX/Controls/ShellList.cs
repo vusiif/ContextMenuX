@@ -299,7 +299,7 @@ namespace ContextMenuX.Controls
                 foreach(string keyName in shellKey.GetSubKeyNames())
                 {
                     yield return null;
-                    this.AddItem(new ShellItem($@"{shellPath}\{keyName}"));
+                    this.AddItem(new ShellItem($@"{shellPath}\{keyName}", deferMenu: true));
                 }
             }
         }

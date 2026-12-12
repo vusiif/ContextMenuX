@@ -1,5 +1,6 @@
 using Microsoft.Win32;
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Security;
@@ -35,6 +36,22 @@ namespace ContextMenuX.Methods
                     return ShellNewSortState.Unavailable;
                 }
             }
+        }
+
+        // Registrations that could not be displayed must not disappear on a reorder.
+        internal static string[] MergeOrder(string[] cached, string[] displayed)
+        {
+            if(cached == null) return displayed;
+            var visible = displayed.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var result = new List<string>();
+            int index = 0;
+            foreach(string extension in cached)
+            {
+                if(index < displayed.Length && visible.Contains(extension)) result.Add(displayed[index++]);
+                else result.Add(extension);
+            }
+            while(index < displayed.Length) result.Add(displayed[index++]);
+            return result.ToArray();
         }
 
         internal static void Save(string path, string[] extensions, bool enableLock, Action<string[]> writeSorting)

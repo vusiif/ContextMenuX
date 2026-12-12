@@ -97,6 +97,8 @@ namespace ContextMenuX.Methods
             ConfigReader.LoadFile(ConfigIni);
         }
 
+        internal static bool ConfigMigrationPending { get; set; }
+
         private static void CreateDirectory()
         {
             foreach(string dirPath in new[] { AppDataDir, ConfigDir, ProgramsDir, BackupDir, LangsDir, DicsDir, UserDicsDir })
@@ -104,7 +106,7 @@ namespace ContextMenuX.Methods
                 Directory.CreateDirectory(dirPath);
                 Application.ApplicationExit += (sender, e) =>
                 {
-                    if(Directory.Exists(dirPath) && Directory.GetFileSystemEntries(dirPath).Length == 0)
+                    if(!ConfigMigrationPending && Directory.Exists(dirPath) && Directory.GetFileSystemEntries(dirPath).Length == 0)
                     {
                         Directory.Delete(dirPath);
                     }

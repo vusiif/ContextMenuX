@@ -291,8 +291,11 @@ namespace ContextMenuX.Controls
                     foreach(string keyName in shellKey.GetSubKeyNames())
                     {
                         string regPath = $@"{ShellPath}\{keyName}";
-                        int value = Convert.ToInt32(Microsoft.Win32.Registry.GetValue(regPath, "CommandFlags", 0));
-                        if(value % 16 >= 8)
+                        using var child = shellKey.OpenSubKey(keyName);
+                        if(child == null) continue;
+                        // A separator created here has only the flag and no command or metadata.
+                        if(child.SubKeyCount == 0 && child.ValueCount == 1
+                            && child.GetValue("CommandFlags") is int flags && flags == RegistryTreeOperations.HiddenCommandFlag)
                         {
                             this.AddItem(new SeparatorItem(this, regPath));
                         }
@@ -331,7 +334,7 @@ namespace ContextMenuX.Controls
                     regPath = $@"{ShellPath}\Item";
                 }
                 regPath = ObjectPath.GetNewPathWithIndex(regPath, ObjectPath.PathType.Registry);
-                RegistryEx.SetValue(regPath, "CommandFlags", 0x8);
+                RegistryEx.SetValue(regPath, "CommandFlags", RegistryTreeOperations.HiddenCommandFlag);
                 this.AddItem(new SeparatorItem(this, regPath));
             }
 

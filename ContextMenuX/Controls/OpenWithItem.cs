@@ -125,11 +125,8 @@ namespace ContextMenuX.Controls
 
         public void DeleteMe()
         {
-            RegistryEx.DeleteKeyTree(this.RegPath);
-            using(RegistryKey key = RegistryEx.GetRegistryKey(ShellPath))
-            {
-                if(key.GetSubKeyNames().Length == 0) RegistryEx.DeleteKeyTree(this.AppPath);
-            }
+            // Other verbs, file associations and metadata belong to the application.
+            RegistryEx.DeleteKeyTree(RegPath, true);
         }
     }
 }

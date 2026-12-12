@@ -46,6 +46,7 @@ internal static class NavigationSmoke
         InvokeStatic(assembly, "ContextMenuX.Methods.AppString", "LoadStrings");
         InvokeStatic(assembly, "ContextMenuX.Methods.XmlDicHelper", "ReloadDics");
         CheckDetailedEdit(assembly, profile);
+        CheckShellNewOrder(assembly);
 
         // Invalid or duplicate prefixes cannot use the old filename-swap implementation.
         Type winxType = assembly.GetType("ContextMenuX.Controls.WinXList", true)!;
@@ -113,6 +114,13 @@ internal static class NavigationSmoke
         if(detailed.Controls.Count == 0) throw new InvalidOperationException("No rule rows were loaded.");
         mainType.GetMethod("RefreshApp", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(form, null);
         jump.Invoke(form, new object[] { 0, 11 });
+        var batch = mainType.GetMethod("LoadNextBatch", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        // Start real work before refreshing and cancelling. A queued timer alone starts no scan.
+        batch.Invoke(form, new object[] { form, EventArgs.Empty });
+        if(List("shellNewList").Controls.Count < 3) throw new InvalidOperationException("ShellNew scan did not start.");
+        mainType.GetMethod("ReloadCurrentPage", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(form, null);
+        batch.Invoke(form, new object[] { form, EventArgs.Empty });
+        if(List("shellNewList").Controls.Count < 3) throw new InvalidOperationException("ShellNew scan did not restart.");
         jump.Invoke(form, new object[] { 2, 0 });
         WaitForPage();
         if(detailed.Controls.Count != 0 || List("shellNewList").Controls.Count != 0 ||
@@ -148,6 +156,11 @@ internal static class NavigationSmoke
                     throw new InvalidOperationException("Navigation selection did not update.");
                 if(measure && group.Item1 == 2 && i < 2)
                     CheckGroupLayout((MyList)List(i == 0 ? "enhanceMenusList" : "detailedEditList"));
+                if(measure && group.Item1 == 0 && i == 0)
+                {
+                    CheckDeferredMenu(List("shellList"), "ShellItem", 9, 8);
+                    CheckDeferredMenu(List("shellList"), "ShellExItem", 5, 6);
+                }
                 if(measure && group.Item1 == 0 && i == 11) CheckDeferredMenu(List("shellNewList"), "ShellNewItem", 9);
                 if(measure && group.Item1 == 0 && i == 13) CheckDeferredMenu(List("openWithList"), "OpenWithItem", 5);
                 if(group.Item1 == 0 && i == 12) AssertShortcutCount(mainType, form, "sendToList", "SendToItem", 2);
@@ -336,7 +349,27 @@ internal static class NavigationSmoke
         Console.WriteLine($"Group layout OK: {list.GetType().Name} fold, unfold, bottom and top.");
     }
 
-    private static void CheckDeferredMenu(Control list, string type, int count)
+    private static void CheckShellNewOrder(Assembly assembly)
+    {
+        var method = assembly.GetType("ContextMenuX.Controls.ShellNewList", true)!
+            .GetMethod("GetExtensions", BindingFlags.Static | BindingFlags.NonPublic)!;
+        int calls = 0;
+        string[] Enumerate()
+        {
+            calls++;
+            return new[] { ".b", ".LIBRARY-MS", "Folder", "Other", ".a" };
+        }
+        IEnumerable<string> Order(string[]? cached) =>
+            (IEnumerable<string>)method.Invoke(null, new object?[] { cached, (Func<string[]>)Enumerate })!;
+        if(Order(Array.Empty<string>()).Any() || !Order(new[] { ".b", "folder", ".a" }).SequenceEqual(new[] { "Folder", ".b", ".a" })
+            || !Order(null).Take(2).SequenceEqual(new[] { ".library-ms", "Folder" }) || calls != 0)
+            throw new InvalidOperationException("ShellNew ignored locked membership or delayed its fixed entries.");
+        if(!Order(null).Take(4).SequenceEqual(new[] { ".library-ms", "Folder", ".b", ".a" }) || calls != 1)
+            throw new InvalidOperationException("ShellNew duplicated fixed entries or reordered extensions.");
+        Console.WriteLine("ShellNew order OK: locked, empty, early fixed entries and mixed case.");
+    }
+
+    private static void CheckDeferredMenu(Control list, string type, int count, int detailCount = 7)
     {
         var row = list.Controls.OfType<MyListItem>().FirstOrDefault(item => item.Visible && item.GetType().Name == type);
         if(row == null) return;
@@ -348,7 +381,8 @@ internal static class NavigationSmoke
             try
             {
                 if(!menu.Visible || menu.Items.Count != count || menu.Items[count - 3] is not ToolStripMenuItem details
-                    || details.DropDownItems.Count != 7 || !details.DropDownItems[5].Available)
+                    || details.DropDownItems.Count != detailCount || !details.DropDownItems.OfType<ToolStripMenuItem>()
+                        .Any(item => item.GetType().Name == "RegLocationMenuItem" && item.Available))
                     throw new InvalidOperationException($"Incomplete menu on {type}, attempt {attempt + 1}.");
             }
             finally { menu.Close(); }
@@ -438,10 +472,14 @@ internal static class NavigationSmoke
         foreach(var row in rows.Take(40)) row.Visible = false;
         list.ResumeLayout();
         CheckViewport(list);
-        if(!form.SelectNextControl(viewport, true, true, true, true) || !editor.ContainsFocus)
+        bool moved = form.SelectNextControl(viewport, true, true, true, true);
+        // A background test window can select its active control without owning keyboard focus.
+        bool selected = form.ActiveControl == editor || editor.Contains(form.ActiveControl);
+        Console.WriteLine($"Tab probe: moved={moved}, selected={selected}, formFocus={form.ContainsFocus}, editorFocus={editor.ContainsFocus}");
+        if(!moved || !selected || (form.ContainsFocus && !editor.ContainsFocus))
             throw new InvalidOperationException("Tab navigation skipped the offscreen editor.");
         form.Close();
-        Console.WriteLine("Viewport OK: deferred content, editor focus, button spacing, resize, reorder and hide.");
+        Console.WriteLine("Viewport OK: deferred content, editor selection, button spacing, resize, reorder and hide.");
         Console.WriteLine("Rapid scroll OK: 48 native wheel messages batched into one move, child paint, reversal at boundary and row order.");
     }
 

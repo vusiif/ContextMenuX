@@ -216,7 +216,7 @@ namespace ContextMenuX.Methods
                 throw new ArgumentException("拒绝含末尾空格或句点的路径段，避免 Windows 路径别名越过边界。");
             return Path.GetFullPath(path);
         }
-        static void CheckSafePath(string path)
+        internal static void CheckSafePath(string path)
         {
             for(string current = Normalize(path); current != null; current = Path.GetDirectoryName(current))
             {

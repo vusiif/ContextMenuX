@@ -105,6 +105,8 @@ internal static class Program
                 IniWriteSmoke.Run();
             if(Array.IndexOf(args, "--files") >= 0)
                 FileSmoke.Run(Array.Find(args, value => value.StartsWith("--render-dir=", StringComparison.Ordinal))?.Substring(13));
+            if(Array.IndexOf(args, "--directories") >= 0 || Array.IndexOf(args, "--config-migration") >= 0)
+                ConfigMigrationSmoke.Run();
             if(Array.IndexOf(args, "--directories") >= 0)
                 DirectorySmoke.Run(Array.Find(args, value => value.StartsWith("--render-dir=", StringComparison.Ordinal))?.Substring(13));
             if(Array.IndexOf(args, "--history") >= 0)
