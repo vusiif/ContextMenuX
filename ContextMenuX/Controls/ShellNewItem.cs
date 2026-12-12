@@ -44,23 +44,33 @@ namespace ContextMenuX.Controls
         private static readonly string[] UnableChangeCommandValues = { "Data", "Directory", "FileName", "Handler" };
 
         public ShellNewItem(ShellNewList list, string regPath)
+            : this(list, regPath, ShellNewList.ShellNewLockItem.IsLocked, null) { }
+
+        internal ShellNewItem(ShellNewList list, string regPath, bool isLocked, string itemText)
         {
             this.Owner = list;
-            InitializeComponents();
-            this.RegPath = regPath;
-            SetSortabled(ShellNewList.ShellNewLockItem.IsLocked);
+            BtnShowMenu = new MenuButton(this, InitializeMenu);
+            ChkVisible = new VisibleCheckBox(this);
+            BtnMoveDown = new MoveButton(this, false);
+            BtnMoveUp = new MoveButton(this, true);
+            BtnMoveUp.MouseDown += (sender, e) => Owner.MoveItem(this, true);
+            BtnMoveDown.MouseDown += (sender, e) => Owner.MoveItem(this, false);
+            SetPath(regPath, itemText);
+            SetSortabled(isLocked);
         }
 
         private string regPath;
         public string RegPath
         {
             get => regPath;
-            set
-            {
-                regPath = value;
-                this.Text = this.ItemText;
-                this.SetOwnedIcon(ItemIcon, AppImage.NotFound);
-            }
+            set => SetPath(value, null);
+        }
+
+        private void SetPath(string path, string itemText)
+        {
+            regPath = path;
+            this.Text = itemText ?? this.ItemText;
+            this.SetOwnedIcon(ItemIcon, AppImage.NotFound);
         }
 
         public string ValueName => null;
@@ -74,7 +84,14 @@ namespace ContextMenuX.Controls
         private string DefaultOpenModePath => $@"{RegistryEx.CLASSES_ROOT}\{DefaultOpenMode}";//HKCR默认值打开方式路径
         public bool CanSort => !UnableSortExtensions.Contains(Extension, StringComparer.OrdinalIgnoreCase);//能够排序的
         private bool CanEditData => TryReadInitialText(RegPath, out _);
-        private bool CanChangeCommand => UnableChangeCommandValues.All(value => Registry.GetValue(RegPath, value, null) == null);//能够更改菜单命令的
+        private bool CanChangeCommand
+        {
+            get
+            {
+                using var key = RegistryEx.GetRegistryKey(RegPath);
+                return key != null && !key.GetValueNames().Any(name => UnableChangeCommandValues.Contains(name, StringComparer.OrdinalIgnoreCase));
+            }
+        }
         private bool DefaultBeforeSeparator => DefaultBeforeSeparatorExtensions.Contains(Extension, StringComparer.OrdinalIgnoreCase);//默认显示在分割线上不可更改的
 
         public string ItemFilePath
@@ -85,6 +102,7 @@ namespace ContextMenuX.Controls
                 if(File.Exists(filePath)) return filePath;
                 using(RegistryKey oKey = RegistryEx.GetRegistryKey(OpenModePath))
                 {
+                    if(oKey == null) return null;
                     using(RegistryKey aKey = oKey.OpenSubKey("Application"))
                     {
                         string uwp = aKey?.GetValue("AppUserModelID")?.ToString();
@@ -114,16 +132,19 @@ namespace ContextMenuX.Controls
             }
         }
 
+        internal static string ResolveMenuText(string value)
+        {
+            if(value == null || !value.StartsWith("@", StringComparison.Ordinal)) return null;
+            string text = ResourceString.GetDirectString(value);
+            return string.IsNullOrEmpty(text) ? null : text;
+        }
+
         public string ItemText
         {
             get
             {
-                string name = Registry.GetValue(RegPath, "MenuText", null)?.ToString();
-                if(name!=null&&name.StartsWith("@"))
-                {
-                    name = ResourceString.GetDirectString(name);
-                    if(!string.IsNullOrEmpty(name)) return name;
-                }
+                string name = ResolveMenuText(Registry.GetValue(RegPath, "MenuText", null)?.ToString());
+                if(name != null) return name;
                 name = Registry.GetValue(DefaultOpenModePath, "FriendlyTypeName", null)?.ToString();
                 name = ResourceString.GetDirectString(name);
                 if(!string.IsNullOrEmpty(name)) return name;
@@ -252,17 +273,12 @@ namespace ContextMenuX.Controls
         public RegExportMenuItem TsiRegExport { get; set; }
         public ChangeCommandMenuItem TsiChangeCommand { get; set; }
 
-        readonly ToolStripMenuItem TsiDetails = new ToolStripMenuItem(AppString.Menu.Details);
-        readonly ToolStripMenuItem TsiOtherAttributes = new ToolStripMenuItem(AppString.Menu.OtherAttributes);
-        readonly ToolStripMenuItem TsiBeforeSeparator = new ToolStripMenuItem(AppString.Menu.BeforeSeparator);
-        readonly ToolStripMenuItem TsiEditData = new ToolStripMenuItem(AppString.Menu.InitialData);
-
-        private void InitializeComponents()
+        private void InitializeMenu()
         {
-            BtnShowMenu = new MenuButton(this);
-            ChkVisible = new VisibleCheckBox(this);
-            BtnMoveDown = new MoveButton(this, false);
-            BtnMoveUp = new MoveButton(this, true);
+            var details = new ToolStripMenuItem(AppString.Menu.Details);
+            var attributes = new ToolStripMenuItem(AppString.Menu.OtherAttributes);
+            var beforeSeparator = new ToolStripMenuItem(AppString.Menu.BeforeSeparator);
+            var editData = new ToolStripMenuItem(AppString.Menu.InitialData);
             TsiSearch = new WebSearchMenuItem(this);
             TsiChangeText = new ChangeTextMenuItem(this);
             TsiChangeIcon = new ChangeIconMenuItem(this);
@@ -275,26 +291,24 @@ namespace ContextMenuX.Controls
             TsiChangeCommand.CommandCanBeEmpty = true;
 
             ContextMenuStrip.Items.AddRange(new ToolStripItem[] {TsiChangeText,
-                new ToolStripSeparator(), TsiChangeIcon, new ToolStripSeparator(), TsiOtherAttributes,
-                new ToolStripSeparator(), TsiDetails, new ToolStripSeparator(), TsiDeleteMe });
+                new ToolStripSeparator(), TsiChangeIcon, new ToolStripSeparator(), attributes,
+                new ToolStripSeparator(), details, new ToolStripSeparator(), TsiDeleteMe });
 
-            TsiOtherAttributes.DropDownItems.AddRange(new[] { TsiBeforeSeparator, TsiEditData });
+            attributes.DropDownItems.AddRange(new[] { beforeSeparator, editData });
 
-            TsiDetails.DropDownItems.AddRange(new ToolStripItem[] { TsiSearch,
+            details.DropDownItems.AddRange(new ToolStripItem[] { TsiSearch,
                 new ToolStripSeparator(), TsiChangeCommand, TsiFileProperties,
                 TsiFileLocation, TsiRegLocation, TsiRegExport });
 
             ContextMenuStrip.Opening += (sender, e) =>
             {
-                TsiEditData.Visible = CanEditData;
+                editData.Visible = CanEditData;
                 TsiChangeCommand.Visible = CanChangeCommand;
-                TsiBeforeSeparator.Enabled = !DefaultBeforeSeparator;
-                TsiBeforeSeparator.Checked = BeforeSeparator;
+                beforeSeparator.Enabled = !DefaultBeforeSeparator;
+                beforeSeparator.Checked = BeforeSeparator;
             };
-            TsiEditData.Click += (sender, e) => EditInitialData();
-            TsiBeforeSeparator.Click += (sender, e) => MoveWithSeparator(!TsiBeforeSeparator.Checked);
-            BtnMoveUp.MouseDown += (sender, e) => Owner.MoveItem(this, true);
-            BtnMoveDown.MouseDown += (sender, e) => Owner.MoveItem(this, false);
+            editData.Click += (sender, e) => EditInitialData();
+            beforeSeparator.Click += (sender, e) => MoveWithSeparator(!beforeSeparator.Checked);
         }
 
         private void EditInitialData()

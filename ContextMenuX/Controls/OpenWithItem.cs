@@ -14,24 +14,30 @@ namespace ContextMenuX.Controls
         ITsiCommandItem, ITsiWebSearchItem, ITsiFilePathItem, ITsiRegPathItem, ITsiRegDeleteItem, ITsiRegExportItem
     {
 
-        public OpenWithItem(string regPath)
+        public OpenWithItem(string regPath) : this(regPath, null) { }
+
+        internal OpenWithItem(string regPath, string filePath)
         {
-            InitializeComponents();
-            this.RegPath = regPath;
+            BtnShowMenu = new MenuButton(this, InitializeMenu);
+            ChkVisible = new VisibleCheckBox(this);
+            SetPath(regPath, filePath);
         }
 
         private string regPath;
         public string RegPath
         {
             get => regPath;
-            set
-            {
-                regPath = value;
-                this.ItemFilePath = ObjectPath.ExtractFilePath(ItemCommand);
-                this.Text = this.ItemText;
-                this.SetOwnedIcon(ItemIcon, AppImage.NotFound);
-            }
+            set => SetPath(value, null);
         }
+
+        private void SetPath(string path, string filePath)
+        {
+            regPath = path;
+            this.ItemFilePath = filePath ?? ObjectPath.ExtractFilePath(ItemCommand);
+            this.Text = this.ItemText;
+            this.SetOwnedIcon(ItemIcon, AppImage.NotFound);
+        }
+
         public string ValueName => null;
         private string ShellPath => RegistryEx.GetParentPath(RegPath);
         private string AppPath => RegistryEx.GetParentPath(RegistryEx.GetParentPath(ShellPath));
@@ -96,12 +102,9 @@ namespace ContextMenuX.Controls
         public DeleteMeMenuItem TsiDeleteMe { get; set; }
         public RegExportMenuItem TsiRegExport { get; set; }
 
-        readonly ToolStripMenuItem TsiDetails = new ToolStripMenuItem(AppString.Menu.Details);
-
-        private void InitializeComponents()
+        private void InitializeMenu()
         {
-            BtnShowMenu = new MenuButton(this);
-            ChkVisible = new VisibleCheckBox(this);
+            var details = new ToolStripMenuItem(AppString.Menu.Details);
             TsiChangeText = new ChangeTextMenuItem(this);
             TsiChangeCommand = new ChangeCommandMenuItem(this);
             TsiSearch = new WebSearchMenuItem(this);
@@ -112,9 +115,9 @@ namespace ContextMenuX.Controls
             TsiDeleteMe = new DeleteMeMenuItem(this);
 
             ContextMenuStrip.Items.AddRange(new ToolStripItem[] { TsiChangeText,
-                new ToolStripSeparator(), TsiDetails, new ToolStripSeparator(), TsiDeleteMe });
+                new ToolStripSeparator(), details, new ToolStripSeparator(), TsiDeleteMe });
 
-            TsiDetails.DropDownItems.AddRange(new ToolStripItem[] { TsiSearch, new ToolStripSeparator(),
+            details.DropDownItems.AddRange(new ToolStripItem[] { TsiSearch, new ToolStripSeparator(),
                 TsiChangeCommand, TsiFileProperties, TsiFileLocation, TsiRegLocation, TsiRegExport });
 
             ContextMenuStrip.Opening += (sender, e) => TsiChangeText.Enabled = this.NameEquals;

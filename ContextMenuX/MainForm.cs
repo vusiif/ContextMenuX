@@ -259,6 +259,7 @@ namespace ContextMenuX
 
         private void StartLoading(MyList list, IEnumerable<object> steps)
         {
+            list.DeferOffscreenContent = true;
             loadingList = list;
             pendingSteps = steps.GetEnumerator();
             list.Enabled = false;
@@ -310,6 +311,7 @@ namespace ContextMenuX
             loadTimer.Stop();
             pendingSteps.Dispose();
             pendingSteps = null;
+            loadingList.DeferOffscreenContent = false;
             loadingList.UseWaitCursor = false;
             loadingList.Enabled = true;
             loadingList = null;

@@ -133,6 +133,49 @@ namespace ContextMenuX.Controls
         public event EventHandler HoveredItemChanged;
 
         private MyListBox resizeOwner;
+        internal bool DeferOffscreenContent { get; set; }
+        private bool hasDeferredRows;
+        private bool revealingRows;
+
+        protected override void OnLocationChanged(EventArgs e)
+        {
+            base.OnLocationChanged(e);
+            // Scrolling the outer panel moves this docked list without changing its layout.
+            RevealRows();
+        }
+
+        protected override void OnLayout(LayoutEventArgs e)
+        {
+            base.OnLayout(e);
+            RevealRows();
+        }
+
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            base.OnVisibleChanged(e);
+            RevealRows();
+        }
+
+        private void RevealRows()
+        {
+            if(!hasDeferredRows || revealingRows || resizeOwner == null || !Visible || Disposing) return;
+            revealingRows = true;
+            try
+            {
+                int top = -Top;
+                int bottom = top + resizeOwner.ClientSize.Height;
+                hasDeferredRows = false;
+                foreach(MyListItem row in Controls)
+                {
+                    if(!row.ContentDeferred) continue;
+                    // Keep one extra row ready on either side for wheel scrolling.
+                    if(row.Visible && row.Bottom + row.Height > top && row.Top - row.Height < bottom)
+                        row.SetContentDeferred(false);
+                    else hasDeferredRows = true;
+                }
+            }
+            finally { revealingRows = false; }
+        }
 
         protected override void OnParentChanged(EventArgs e)
         {
@@ -152,6 +195,7 @@ namespace ContextMenuX.Controls
                 foreach(Control row in Controls) SetRowWidth(row);
             }
             finally { ResumeLayout(); }
+            RevealRows();
         }
 
         private void SetRowWidth(Control row)
@@ -201,7 +245,19 @@ namespace ContextMenuX.Controls
         public void AddItem(MyListItem item)
         {
             SuspendLayout();
-            try { Controls.Add(item); }
+            try
+            {
+                SetRowWidth(item);
+                // This estimate avoids hiding the initial rows. Layout checks actual positions
+                // again after sorting, filtering or folding.
+                if(DeferOffscreenContent && resizeOwner != null
+                    && Controls.Count * item.Height >= resizeOwner.ClientSize.Height + item.Height && item.CanDeferContent)
+                {
+                    item.SetContentDeferred(true);
+                    hasDeferredRows = true;
+                }
+                Controls.Add(item);
+            }
             finally { ResumeLayout(); }
         }
 
@@ -234,6 +290,7 @@ namespace ContextMenuX.Controls
 
         public virtual void ClearItems()
         {
+            hasDeferredRows = false;
             if(this.Controls.Count == 0) return;
             this.SuspendLayout();
             for(int i = this.Controls.Count - 1; i >= 0; i--)
@@ -279,15 +336,39 @@ namespace ContextMenuX.Controls
             this.Font = SystemFonts.IconTitleFont;
             this.ForeColor = Color.FromArgb(80, 80, 80);
             this.BackColor = Color.FromArgb(250, 250, 250);
-            this.Controls.AddRange(new Control[] { lblSeparator, flpControls, lblText, picImage });
-            this.Resize += (Sender, e) => pnlScrollbar.Height = this.ClientSize.Height;
+            this.Controls.AddRange(new Control[] { flpControls, lblText, picImage });
             flpControls.MouseClick += (sender, e) => this.OnMouseClick(e);
             flpControls.MouseEnter += (sender, e) => this.OnMouseEnter(e);
             flpControls.MouseDown += (sender, e) => this.OnMouseDown(e);
             CenterControl(lblText);
             CenterControl(picImage);
-            AddCtr(pnlScrollbar, 0);
             this.ResumeLayout();
+        }
+
+        // Keep the row in the flow layout. Only its child windows wait for first use.
+        internal bool ContentDeferred { get; private set; }
+
+        internal bool CanDeferContent
+        {
+            get
+            {
+                // Editors must remain reachable via Tab even before the user scrolls.
+                foreach(Control control in flpControls.Controls)
+                    if(control.TabStop || control.HasChildren) return false;
+                return true;
+            }
+        }
+
+        internal void SetContentDeferred(bool deferred)
+        {
+            ContentDeferred = deferred;
+            SuspendLayout();
+            try
+            {
+                lblText.Visible = flpControls.Visible = !deferred;
+                picImage.Visible = hasImage && !deferred;
+            }
+            finally { ResumeLayout(); }
         }
 
         private Image ownedImage;
@@ -353,7 +434,7 @@ namespace ContextMenuX.Controls
             set
             {
                 hasImage = value;
-                picImage.Visible = value;
+                picImage.Visible = value && !ContentDeferred;
                 lblText.Left = (value ? 60 : 20).DpiZoom();
             }
         }
@@ -390,22 +471,18 @@ namespace ContextMenuX.Controls
         {
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             FlowDirection = FlowDirection.RightToLeft,
-            Anchor = AnchorStyles.Right,
+            Anchor = AnchorStyles.Top | AnchorStyles.Right,
             AutoSize = true,
+            Padding = new Padding(0, 0, SystemInformation.VerticalScrollBarWidth, 0),
             Name = "Controls"
         };
-        private readonly Label lblSeparator = new RowLabel
+
+        protected override void OnPaint(PaintEventArgs e)
         {
-            BackColor = Color.FromArgb(220, 220, 220),
-            Dock = DockStyle.Bottom,
-            Name = "Separator",
-            Height = 1
-        };//分割线
-        private readonly Panel pnlScrollbar = new Panel
-        {
-            Width = SystemInformation.VerticalScrollBarWidth,
-            Enabled = false
-        };//预留滚动条宽度
+            base.OnPaint(e);
+            using var pen = new Pen(Color.FromArgb(220, 220, 220));
+            e.Graphics.DrawLine(pen, 0, ClientSize.Height - 1, ClientSize.Width - 1, ClientSize.Height - 1);
+        }
 
         protected override void OnMouseDown(MouseEventArgs e)
         {
@@ -421,7 +498,9 @@ namespace ContextMenuX.Controls
                 ctr.Top = top;
                 if(ctr.Parent == flpControls)
                 {
-                    ctr.Margin = new Padding(0, top, ctr.Margin.Right, top);
+                    // Leave the row's bottom pixel exposed for its separator.
+                    int bottom = Math.Max(0, this.ClientSize.Height - 1 - ctr.Height - top);
+                    ctr.Margin = new Padding(0, top, ctr.Margin.Right, bottom);
                 }
             }
             ctr.Parent.Resize += (sender, e) => reSize();
@@ -452,17 +531,17 @@ namespace ContextMenuX.Controls
 
         public void RemoveCtrAt(int index)
         {
-            if(flpControls.Controls.Count > index) flpControls.Controls.RemoveAt(index + 1);
+            if(index >= 0 && index < flpControls.Controls.Count) flpControls.Controls.RemoveAt(index);
         }
 
         public int GetCtrIndex(Control ctr)
         {
-            return flpControls.Controls.GetChildIndex(ctr, true) - 1;
+            return flpControls.Controls.GetChildIndex(ctr, true);
         }
 
         public void SetCtrIndex(Control ctr, int newIndex)
         {
-            flpControls.Controls.SetChildIndex(ctr, newIndex + 1);
+            flpControls.Controls.SetChildIndex(ctr, newIndex);
         }
     }
 }

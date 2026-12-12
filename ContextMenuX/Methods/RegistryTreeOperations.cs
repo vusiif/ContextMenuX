@@ -9,7 +9,6 @@ using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Text.Json;
-using System.Threading;
 
 namespace ContextMenuX.Methods
 {
@@ -238,10 +237,6 @@ namespace ContextMenuX.Methods
 
         private static void SaveState(string file, string state, string error)
         {
-            const int accessDenied = unchecked((int)0x80070005);
-            const int sharingViolation = unchecked((int)0x80070020);
-            const int lockViolation = unchecked((int)0x80070021);
-            const int maxAttempts = 4;
             string destination = file + ".state.json";
             string temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
@@ -252,20 +247,7 @@ namespace ContextMenuX.Methods
                     stream.Write(bytes);
                     stream.Flush(true);
                 }
-                for(int attempt = 1; ; attempt++)
-                {
-                    try
-                    {
-                        File.Move(temp, destination, true);
-                        break;
-                    }
-                    catch(Exception exception) when(attempt < maxAttempts &&
-                        exception.HResult is accessDenied or sharingViolation or lockViolation)
-                    {
-                        // Access denied can also occur briefly while another handle is closing.
-                        Thread.Sleep(25 * attempt);
-                    }
-                }
+                SnapshotFile.ReplaceState(temp, destination);
             }
             finally { if(File.Exists(temp)) File.Delete(temp); }
         }

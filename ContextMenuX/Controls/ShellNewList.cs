@@ -22,11 +22,13 @@ namespace ContextMenuX.Controls
         internal IEnumerable<object> LoadSteps()
         {
             this.AddNewItem();
-            this.AddItem(new ShellNewLockItem(this));
+            var lockItem = new ShellNewLockItem(this);
+            this.AddItem(lockItem);
             Separator = new ShellNewSeparator();
             this.AddItem(Separator);
             List<string> extensions;
-            if(ShellNewLockItem.IsLocked && Registry.GetValue(ShellNewPath, "Classes", null) is string[] cached)
+            bool isLocked = lockItem.ChkVisible.Checked;
+            if(isLocked && Registry.GetValue(ShellNewPath, "Classes", null) is string[] cached)
                 extensions = cached.ToList();
             else
             {
@@ -53,22 +55,24 @@ namespace ContextMenuX.Controls
                     using(RegistryKey extKey = root.OpenSubKey(extension))
                     {
                         string defaultOpenMode = extKey?.GetValue("")?.ToString();
-                        if(string.IsNullOrEmpty(defaultOpenMode) || defaultOpenMode.Length > 255) continue;
+                        if(string.IsNullOrEmpty(defaultOpenMode) || defaultOpenMode.Length > 255 || extKey.SubKeyCount == 0) continue;
                         using(RegistryKey tKey = extKey.OpenSubKey(defaultOpenMode))
                         {
                             foreach(string part in ShellNewItem.SnParts)
                             {
-                                string snPart = part;
-                                if(tKey != null) snPart = $@"{defaultOpenMode}\{snPart}";
-                                using(RegistryKey snKey = extKey.OpenSubKey(snPart))
+                                using(RegistryKey snKey = (tKey ?? extKey).OpenSubKey(part))
                                 {
-                                    if(ShellNewItem.EffectValueNames.Any(valueName => snKey?.GetValue(valueName) != null))
+                                    if(snKey != null && snKey.GetValueNames().Any(name =>
+                                        ShellNewItem.EffectValueNames.Contains(name, StringComparer.OrdinalIgnoreCase)))
                                     {
                                         using var mode = root.OpenSubKey(defaultOpenMode);
                                         if(mode == null) break;
                                         string friendly = ResourceString.GetDirectString(mode.GetValue("FriendlyTypeName")?.ToString());
-                                        if(friendly.IsNullOrWhiteSpace() && (mode.GetValue("")?.ToString()).IsNullOrWhiteSpace()) break;
-                                        ShellNewItem item = new ShellNewItem(this, snKey.Name);
+                                        string fallback = friendly.IsNullOrWhiteSpace() ? mode.GetValue("")?.ToString() : null;
+                                        if(friendly.IsNullOrWhiteSpace() && fallback.IsNullOrWhiteSpace()) break;
+                                        string text = ShellNewItem.ResolveMenuText(snKey.GetValue("MenuText")?.ToString())
+                                            ?? (string.IsNullOrEmpty(friendly) ? fallback : friendly);
+                                        ShellNewItem item = new ShellNewItem(this, snKey.Name, isLocked, text);
                                         if(item.BeforeSeparator)
                                         {
                                             int index2 = this.GetItemIndex(Separator);

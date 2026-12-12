@@ -191,7 +191,8 @@ namespace ContextMenuX.Methods
             try
             {
                 using(var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write)) { stream.Write(bytes); stream.Flush(true); }
-                File.Move(temp, file, overwrite);
+                if(overwrite) SnapshotFile.ReplaceState(temp, file);
+                else File.Move(temp, file);
                 using(var hashStream = new FileStream(file + ".sha256", overwrite ? FileMode.Create : FileMode.CreateNew, FileAccess.Write))
                 { hashStream.Write(System.Text.Encoding.ASCII.GetBytes(Convert.ToHexString(SHA256.HashData(bytes)))); hashStream.Flush(true); }
                 _ = ReadChecked<T>(file);

@@ -34,6 +34,38 @@ internal static class FileSmoke
         try
         {
             string file = Path.Combine(fixture, "中文 file.bin"), ini = Path.Combine(fixture, "desktop.ini");
+            // Hold the prepared receipt without delete sharing while the action finishes.
+            var lockedOps = new FileOperations(Path.Combine(fixture, "receipts"));
+            string receiptTarget = Path.Combine(fixture, "receipt-test.txt");
+            int actions = 0;
+            System.Threading.Thread? release = null;
+            string receipt = lockedOps.Execute("Test.BriefLock", new[] { receiptTarget }, () =>
+            {
+                actions++;
+                File.WriteAllText(receiptTarget, "once");
+                string state = Directory.GetFiles(lockedOps.BackupDirectory, "*.result.json").Single();
+                var handle = File.Open(state, FileMode.Open, FileAccess.Read, FileShare.Read);
+                release = new System.Threading.Thread(() => { System.Threading.Thread.Sleep(45); handle.Dispose(); });
+                release.Start();
+            });
+            release!.Join();
+            Check(actions == 1 && FileOperations.Status(receipt) == "Completed", "short receipt lock clears without replaying the action");
+            FileStream? held = null;
+            try
+            {
+                Reject<FileOperationException>(() => lockedOps.Execute("Test.PersistentLock", new[] { receiptTarget }, () =>
+                {
+                    actions++;
+                    File.WriteAllText(receiptTarget, "twice");
+                    string state = Directory.GetFiles(lockedOps.BackupDirectory, "*.result.json").Single(path => path != receipt + ".result.json");
+                    held = File.Open(state, FileMode.Open, FileAccess.Read, FileShare.Read);
+                }));
+            }
+            finally { held?.Dispose(); }
+            string pending = Directory.GetFiles(lockedOps.BackupDirectory, "*.files.json").Single(path => path != receipt);
+            Check(held != null && actions == 2 && FileOperations.Status(pending) == "Prepared"
+                && FileOperations.Status(receipt) == "Completed" && Directory.GetFiles(lockedOps.BackupDirectory, "*.tmp").Length == 0,
+                "persistent receipt lock fails closed and leaves both receipts intact");
             bool aliasAction = false;
             Reject<ArgumentException>(() => ops.Execute("Test.PathAlias", new[] { Path.Combine(fixture, "alias.bin.") }, () => aliasAction = true));
             Reject<ArgumentException>(() => ops.Execute("Test.PathAlias", new[] { fixture + "/alias.bin " }, () => aliasAction = true));

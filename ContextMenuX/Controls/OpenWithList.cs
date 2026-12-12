@@ -38,7 +38,8 @@ namespace ContextMenuX.Controls
                         if(shellKey == null) continue;
 
                         List<string> names = shellKey.GetSubKeyNames().ToList();
-                        if(names.Contains("open", StringComparer.OrdinalIgnoreCase)) names.Insert(0, "open");
+                        if(names.RemoveAll(name => name.Equals("open", StringComparison.OrdinalIgnoreCase)) > 0)
+                            names.Insert(0, "open");
 
                         string keyName = names.Find(name =>
                         {
@@ -50,8 +51,8 @@ namespace ContextMenuX.Controls
                         using(RegistryKey commandKey = shellKey.OpenSubKey($@"{keyName}\command"))
                         {
                             string command = commandKey?.GetValue("")?.ToString();
-                            if(ObjectPath.ExtractFilePath(command) != null)
-                                this.AddItem(new OpenWithItem(commandKey.Name));
+                            string filePath = ObjectPath.ExtractFilePath(command);
+                            if(filePath != null) this.AddItem(new OpenWithItem(commandKey.Name, filePath));
                         }
                     }
                 }

@@ -146,6 +146,10 @@ internal static class NavigationSmoke
                 }
                 if(form.ToolBar.SelectedIndex != group.Item1 || form.SideBar.SelectedIndex != i)
                     throw new InvalidOperationException("Navigation selection did not update.");
+                if(measure && group.Item1 == 2 && i < 2)
+                    CheckGroupLayout((MyList)List(i == 0 ? "enhanceMenusList" : "detailedEditList"));
+                if(measure && group.Item1 == 0 && i == 11) CheckDeferredMenu(List("shellNewList"), "ShellNewItem", 9);
+                if(measure && group.Item1 == 0 && i == 13) CheckDeferredMenu(List("openWithList"), "OpenWithItem", 5);
                 if(group.Item1 == 0 && i == 12) AssertShortcutCount(mainType, form, "sendToList", "SendToItem", 2);
                 if(group.Item1 == 0 && i == 15) AssertShortcutCount(mainType, form, "winXList", "WinXItem", 2);
                 pages++;
@@ -213,7 +217,7 @@ internal static class NavigationSmoke
         heartbeat.Tick += (_, _) => Sample();
         var pages = new[] { (0, 0, "shellList"), (0, 11, "shellNewList"), (0, 13, "openWithList"),
             (2, 0, "enhanceMenusList"), (2, 1, "detailedEditList") };
-        var expected = new Dictionary<string, int>();
+        var expected = new Dictionary<string, string>();
         for(int cycle = 1; cycle <= count; cycle++)
         {
             foreach(var (group, page, field) in pages)
@@ -230,9 +234,13 @@ internal static class NavigationSmoke
                 var rows = list(field);
                 if(!rows.Visible || !rows.Enabled || rows.Controls.Count == 0)
                     throw new InvalidOperationException($"Incomplete list: {field}");
-                if(expected.TryGetValue(field, out int old) && old != rows.Controls.Count)
-                    throw new InvalidOperationException($"Row count changed for {field}: {old} -> {rows.Controls.Count}");
-                expected[field] = rows.Controls.Count;
+                CheckViewport((MyList)rows);
+                var captions = rows.Controls.OfType<MyListItem>().Select(row => new { Type = row.GetType().Name, row.Text, row.Visible });
+                string digest = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(captions)));
+                if(expected.TryGetValue(field, out string? old) && old != digest)
+                    throw new InvalidOperationException($"Rows, order or visibility changed for {field}.");
+                expected[field] = digest;
+                if(cycle == 1) Console.WriteLine($"Rows {field} SHA256 {digest}");
                 Console.WriteLine(FormattableString.Invariant($"Cycle {cycle} {field}: {rows.Controls.Count} rows, {clock.Elapsed.TotalMilliseconds:F1} ms total, {longest:F1} ms max timer gap"));
             }
             // Sample the same lightweight page with no previous list attached.
@@ -243,6 +251,8 @@ internal static class NavigationSmoke
             GC.WaitForPendingFinalizers();
             GC.Collect();
             Application.DoEvents();
+            process.Refresh();
+            Console.WriteLine(FormattableString.Invariant($"Cycle {cycle} memory: {GC.GetTotalMemory(false) / 1048576.0:F2} MiB managed, {process.PrivateMemorySize64 / 1048576.0:F2} MiB private"));
             Console.WriteLine($"Cycle {cycle} handles: GDI {GetGuiResources(process.Handle, 0)}, USER {GetGuiResources(process.Handle, 1)}");
         }
     }
@@ -306,6 +316,60 @@ internal static class NavigationSmoke
         Console.WriteLine("Detailed edit OK: bounded INI value loads without a write, explicit edits save, and hover removal resets status.");
     }
 
+    private static void CheckGroupLayout(MyList list)
+    {
+        var group = list.Controls.OfType<MyListItem>().FirstOrDefault(row => row.Visible && row.GetType().Name == "FoldGroupItem");
+        if(group == null) return;
+        var fold = group.GetType().GetProperty("IsFold")!;
+        bool initial = (bool)fold.GetValue(group)!;
+        foreach(bool value in new[] { !initial, initial })
+        {
+            list.SuspendLayout();
+            try { fold.SetValue(group, value); }
+            finally { list.ResumeLayout(); }
+            CheckViewport(list);
+        }
+        list.Owner.AutoScrollPosition = new Point(0, list.Owner.VerticalScroll.Maximum);
+        CheckViewport(list);
+        list.Owner.AutoScrollPosition = Point.Empty;
+        CheckViewport(list);
+        Console.WriteLine($"Group layout OK: {list.GetType().Name} fold, unfold, bottom and top.");
+    }
+
+    private static void CheckDeferredMenu(Control list, string type, int count)
+    {
+        var row = list.Controls.OfType<MyListItem>().FirstOrDefault(item => item.Visible && item.GetType().Name == type);
+        if(row == null) return;
+        var menu = row.ContextMenuStrip!;
+        if(menu.Items.Count != 0) throw new InvalidOperationException($"Eager menu on {type}.");
+        for(int attempt = 0; attempt < 2; attempt++)
+        {
+            menu.Show(row, 0, row.Height);
+            try
+            {
+                if(!menu.Visible || menu.Items.Count != count || menu.Items[count - 3] is not ToolStripMenuItem details
+                    || details.DropDownItems.Count != 7 || !details.DropDownItems[5].Available)
+                    throw new InvalidOperationException($"Incomplete menu on {type}, attempt {attempt + 1}.");
+            }
+            finally { menu.Close(); }
+        }
+        Console.WriteLine($"Deferred menu OK: {type} first and repeat opening.");
+    }
+
+    private static void CheckViewport(MyList list)
+    {
+        int seen = 0;
+        foreach(MyListItem row in list.Controls)
+        {
+            if(!row.Visible || row.Bottom + list.Top <= 0 || row.Top + list.Top >= list.Owner.ClientSize.Height) continue;
+            seen++;
+            foreach(string name in new[] { "Text", "Controls" })
+                if(row.Controls[name] is not Control child || !child.Visible || !child.IsHandleCreated)
+                    throw new InvalidOperationException($"Missing {name} on visible row {list.GetItemIndex(row)} of {list.GetType().Name}.");
+        }
+        if(seen == 0) throw new InvalidOperationException("Empty viewport.");
+    }
+
     private static void CheckRapidScroll()
     {
         using var form = new Form { ClientSize = new Size(560, 360), ShowInTaskbar = false };
@@ -315,8 +379,21 @@ internal static class NavigationSmoke
         var rows = Enumerable.Range(0, 64).Select(index => new MyListItem { Text = $"Scroll test {index}" }).ToArray();
         if(rows.Any(row => row.Controls["Text"]!.IsHandleCreated))
             throw new InvalidOperationException("A label created a window before its row was displayed.");
-        list.AddItems(rows);
+        typeof(MyList).GetProperty("DeferOffscreenContent", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(list, true);
+        var editor = new NumericUpDown();
+        rows[^2].AddCtr(editor);
+        var action = new PictureBox { Size = new Size(16, 16) };
+        rows[^1].AddCtr(action);
+        rows[^1].HasImage = false;
         form.Show();
+        list.SuspendLayout();
+        list.AddItems(rows);
+        list.ResumeLayout();
+        if(rows[^1].Controls["Text"]!.IsHandleCreated || action.IsHandleCreated)
+            throw new InvalidOperationException("Offscreen row content was created eagerly.");
+        if(!editor.CanSelect || !editor.IsHandleCreated)
+            throw new InvalidOperationException("Offscreen editor was removed from keyboard navigation.");
+        CheckViewport(list);
         form.Update();
         list.Enabled = false;
         list.Enabled = true;
@@ -335,6 +412,7 @@ internal static class NavigationSmoke
         for(int index = 0; index < 48; index++) viewport.Wheel(-60);
         if(viewport.AutoScrollPosition != start) throw new InvalidOperationException("Wheel messages moved the viewport before the batch was applied.");
         WaitForScroll(() => viewport.AutoScrollPosition.Y == -24 * 50.DpiZoom());
+        CheckViewport(list);
         if(moves != 1 || paints == 0) throw new InvalidOperationException($"A wheel burst should move once and repaint child rows. Moves: {moves}, paints: {paints}.");
 
         for(int index = 0; index < 24; index++) viewport.Wheel(120);
@@ -344,7 +422,26 @@ internal static class NavigationSmoke
         for(int index = 0; index < 60; index++) viewport.Wheel(120);
         viewport.Wheel(-120);
         WaitForScroll(() => viewport.AutoScrollPosition.Y == -50.DpiZoom());
+        viewport.AutoScrollPosition = new Point(0, viewport.VerticalScroll.Maximum);
+        CheckViewport(list);
+        var panel = action.Parent!;
+        int gap = rows[^1].Width - panel.Left - action.Right;
+        if(!action.IsHandleCreated || !action.Visible || panel.Bottom >= rows[^1].Height || rows[^1].Controls["Image"]!.Visible
+            || gap != SystemInformation.VerticalScrollBarWidth + 20.DpiZoom())
+            throw new InvalidOperationException($"Incorrect action position or visibility at the bottom. Gap {gap}, panel {panel.Bounds}, action {action.Bounds}.");
+        viewport.AutoScrollPosition = Point.Empty;
+        form.ClientSize = new Size(600, 560);
+        CheckViewport(list);
+        list.SetItemIndex(rows[44], 0);
+        CheckViewport(list);
+        list.SuspendLayout();
+        foreach(var row in rows.Take(40)) row.Visible = false;
+        list.ResumeLayout();
+        CheckViewport(list);
+        if(!form.SelectNextControl(viewport, true, true, true, true) || !editor.ContainsFocus)
+            throw new InvalidOperationException("Tab navigation skipped the offscreen editor.");
         form.Close();
+        Console.WriteLine("Viewport OK: deferred content, editor focus, button spacing, resize, reorder and hide.");
         Console.WriteLine("Rapid scroll OK: 48 native wheel messages batched into one move, child paint, reversal at boundary and row order.");
     }
 
