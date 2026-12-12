@@ -40,6 +40,7 @@ namespace ContextMenuX.Methods
         {
             IconLocationDic.Clear();
             ItemTextDic.Clear();
+            foreach(Image image in ItemImageDic.Values) image?.Dispose();
             ItemImageDic.Clear();
             FilePathDic.Clear();
             ClsidPathDic.Clear();
@@ -50,7 +51,7 @@ namespace ContextMenuX.Methods
         {
             IconLocationDic.Remove(guid);
             ItemTextDic.Remove(guid);
-            ItemImageDic.Remove(guid);
+            if(ItemImageDic.Remove(guid, out Image image)) image?.Dispose();
             FilePathDic.Remove(guid);
             ClsidPathDic.Remove(guid);
             UwpNameDic.Remove(guid);
@@ -183,17 +184,18 @@ namespace ContextMenuX.Methods
             return itemText;
         }
 
-        public static Image GetImage(Guid guid)
+        public static Image CloneImage(Guid guid)
         {
-            if(ItemImageDic.TryGetValue(guid, out Image image)) return image;
+            if(ItemImageDic.TryGetValue(guid, out Image image)) return (Image)image?.Clone();
             IconLocation location = GetIconLocation(guid);
             string iconPath = location.IconPath;
             int iconIndex = location.IconIndex;
-            if(iconPath == null && iconIndex == 0) image = AppImage.SystemFile;
-            else if(Path.GetFileName(iconPath).ToLower() == "shell32.dll" && iconIndex == 0) image = AppImage.SystemFile;
-            else image = ResourceIcon.GetIcon(iconPath, iconIndex)?.ToBitmap() ?? AppImage.SystemFile;
+            bool systemFile = iconIndex == 0 && (iconPath == null ||
+                string.Equals(Path.GetFileName(iconPath), "shell32.dll", StringComparison.OrdinalIgnoreCase));
+            using Icon icon = systemFile ? null : ResourceIcon.GetIcon(iconPath, iconIndex);
+            image = icon?.ToBitmap() ?? (Image)AppImage.SystemFile?.Clone();
             ItemImageDic.Add(guid, image);
-            return image;
+            return (Image)image?.Clone();
         }
 
         public static IconLocation GetIconLocation(Guid guid)

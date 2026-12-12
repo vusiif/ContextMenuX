@@ -63,20 +63,63 @@ internal static class EnhanceTreeSmoke
             check(!File.Exists(added), "conflicting planned writes to one script are refused before mutation");
 
             var createPrepared = typeof(RegistryTreeOperations).GetMethod("CreateTree", BindingFlags.Instance | BindingFlags.NonPublic, null,
-                new[] { typeof(string), typeof(RegistryTreeOperations.Tree), typeof(Func<string>) }, null)!;
+                new[] { typeof(string), typeof(RegistryTreeOperations.Tree), typeof(Func<string>), typeof(Action<string>) }, null)!;
+            Action<string> restore = backup => new FileOperations(Path.GetDirectoryName(backup)!).Restore(backup);
             string failPath = root + @"\FailedEnhancement";
             object failedPlan = Build(xml);
             RegistryOperationException failure;
-            try { Invoke(createPrepared, new InterruptedTree(backups), failPath, Tree(failedPlan), (Func<string>)(() => Prepare(failedPlan))); throw new InvalidOperationException("Expected tree failure"); }
+            try { Invoke(createPrepared, new InterruptedTree(backups), failPath, Tree(failedPlan), (Func<string>)(() => Prepare(failedPlan)), restore); throw new InvalidOperationException("Expected tree failure"); }
             catch(RegistryOperationException error) { failure = error; }
             var failed = RegistryTreeOperations.InspectBackup(failure.BackupPath);
             check(Exists(failPath) && File.Exists(added) && failed.State == "Failed" && !RegistryTreeOperations.CanUndoCreation(failure.BackupPath), "registry interruption preserves scripts and partial tree without automatic undo");
             check(failed.Error.Contains(".files.json") && failure.Message.Contains("关联文件快照"), "registry failure records the completed script snapshot for separate review");
 
             string preflight = root + @"\FilePreparationFailure";
-            try { Invoke(createPrepared, ops, preflight, Tree(plan), (Func<string>)(() => throw new IOException("Injected file preparation error"))); throw new InvalidOperationException("Expected preparation failure"); }
+            try { Invoke(createPrepared, ops, preflight, Tree(plan), (Func<string>)(() => throw new IOException("Injected file preparation error")), restore); throw new InvalidOperationException("Expected preparation failure"); }
             catch(RegistryOperationException) { }
             check(!Exists(preflight), "file preparation failure leaves the planned registry target absent");
+
+            var fileOps = new FileOperations(Path.Combine(output, "failed-preparation-backups"));
+            string partialScript = Path.Combine(scripts, "Partial.vbs");
+            string otherScript = Path.Combine(scripts, "External.vbs");
+            File.WriteAllText(otherScript, "old");
+            Func<string> partialPreparation = () => fileOps.Execute("Enhance.CreateScripts", new[] { partialScript, otherScript }, () =>
+            {
+                File.WriteAllText(partialScript, "partial");
+                // Simulate an external update before the failed operation records its final state.
+                File.WriteAllText(otherScript, "external");
+                throw new IOException("Injected partial file preparation failure");
+            });
+            bool attemptedRestore = false;
+            Action<string> detectRestore = backup => { attemptedRestore = true; restore(backup); };
+            try
+            {
+                Invoke(createPrepared, ops, preflight, Tree(plan), partialPreparation, detectRestore);
+                throw new InvalidOperationException("Expected partial preparation failure");
+            }
+            catch(RegistryOperationException error)
+            {
+                check(RegistryTreeOperations.InspectBackup(error.BackupPath).Error.Contains(".files.json"),
+                    "A partially prepared script set retains the failed file snapshot for manual inspection");
+            }
+            check(!attemptedRestore && !Exists(preflight) && File.ReadAllText(otherScript) == "external",
+                "Failed preparation never automatically restores files that may contain unrelated edits");
+
+            string rolledBack = root + @"\UnstartedEnhancement";
+            string merelyPrepared = Path.Combine(scripts, "OnlyPrepared.vbs");
+            byte[] before = File.ReadAllBytes(existing);
+            var rollbackPlan = Build(xml.Replace("New.vbs", "OnlyPrepared.vbs").Replace("Content='replacement'", "Content='temporary replacement'"));
+            Reject<RegistryOperationException>(() => Invoke(createPrepared, new RefusedRoot(backups), rolledBack, Tree(rollbackPlan),
+                (Func<string>)(() => Prepare(rollbackPlan)), restore));
+            check(!Exists(rolledBack) && !File.Exists(merelyPrepared) && File.ReadAllBytes(existing).SequenceEqual(before),
+                "a refused registry root restores unchanged prepared files and removes the newly prepared script");
+
+            string externallyChanged = root + @"\UnstartedChangedEnhancement";
+            var conflict = new RefusedRoot(backups, () => File.WriteAllText(merelyPrepared, "external edit"));
+            Reject<RegistryOperationException>(() => Invoke(createPrepared, conflict, externallyChanged, Tree(rollbackPlan),
+                (Func<string>)(() => Prepare(rollbackPlan)), restore));
+            check(!Exists(externallyChanged) && File.ReadAllText(merelyPrepared) == "external edit",
+                "automatic script recovery preserves a file edited after preparation");
 
             Type itemType = assembly.GetType("ContextMenuX.Controls.EnhanceShellItem", true)!;
             var itemXml = new XmlDocument(); itemXml.LoadXml("<Menu Default='UI caption'><SubKey><Command Default='tool.exe /a'/></SubKey></Menu>");
@@ -111,5 +154,16 @@ internal static class EnhanceTreeSmoke
     {
         internal InterruptedTree(string backups) : base(backups) { }
         protected override void WriteTree(RegistryKey target, Tree tree) { target.SetValue("Partial", "retained"); throw new IOException("Injected enhancement interruption"); }
+    }
+}
+
+internal sealed class RefusedRoot : RegistryTreeOperations
+{
+    private readonly Action? beforeFailure;
+    internal RefusedRoot(string backups, Action? beforeFailure = null) : base(backups) => this.beforeFailure = beforeFailure;
+    protected override RegistryKey CreateNew(string path)
+    {
+        beforeFailure?.Invoke();
+        throw new UnauthorizedAccessException("Injected registry root creation refusal");
     }
 }

@@ -14,8 +14,11 @@ namespace ContextMenuX.Controls.Interfaces
     {
         public MenuButton(IBtnShowMenuItem item) : base(AppImage.Setting)
         {
-            item.ContextMenuStrip = new ContextMenuStrip();
-            ((MyListItem)item).AddCtr(this);
+            var row = (MyListItem)item;
+            var ownedMenu = new ContextMenuStrip();
+            item.ContextMenuStrip = ownedMenu;
+            row.Disposed += (_, _) => ownedMenu.Dispose();
+            row.AddCtr(this);
             this.MouseDown += (sender, e) =>
             {
                 ContextMenuStrip menu = item.ContextMenuStrip;

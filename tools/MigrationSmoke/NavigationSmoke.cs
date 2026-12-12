@@ -73,9 +73,13 @@ internal static class NavigationSmoke
 
         Type mainType = assembly.GetType("ContextMenuX.MainForm", true)!;
         using var form = (MyMainForm)Activator.CreateInstance(mainType, true)!;
+        Exception? pageFailure = null;
+        mainType.GetProperty("ReportPageError", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(form, new Action<Exception>(error => pageFailure = error));
         _ = form.Handle;
         string? timingMode = Environment.GetEnvironmentVariable("CONTEXTMENUX_NAV_TIMINGS");
-        bool measure = timingMode is "1" or "sidebar";
+        int.TryParse(Environment.GetEnvironmentVariable("CONTEXTMENUX_NAV_CYCLES"), out int cycles);
+        bool measure = timingMode is "1" or "sidebar" || cycles > 0;
         if(measure)
         {
             var culture = CultureInfo.CurrentUICulture;
@@ -83,6 +87,38 @@ internal static class NavigationSmoke
             finally { CultureInfo.CurrentUICulture = culture; }
         }
         MethodInfo jump = mainType.GetMethod("JumpItem")!;
+        var loading = mainType.GetProperty("IsPageLoading", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        bool IsLoading() => (bool)loading.GetValue(form)!;
+        void WaitForPage()
+        {
+            var timeout = Stopwatch.StartNew();
+            while(IsLoading() && timeout.Elapsed < TimeSpan.FromSeconds(40))
+            {
+                Application.DoEvents();
+                System.Threading.Thread.Sleep(1);
+            }
+            if(pageFailure != null) throw new InvalidOperationException("Page loading failed.", pageFailure);
+            if(IsLoading()) throw new TimeoutException("Page loading did not complete.");
+        }
+        Control List(string name) => (Control)mainType.GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
+        jump.Invoke(form, new object[] { 2, 1 });
+        if(!IsLoading()) throw new InvalidOperationException("Expected incremental rule loading.");
+        var detailed = List("detailedEditList");
+        var started = Stopwatch.StartNew();
+        while(detailed.Controls.Count == 0 && IsLoading() && started.Elapsed < TimeSpan.FromSeconds(5))
+        {
+            Application.DoEvents();
+            System.Threading.Thread.Sleep(1);
+        }
+        if(detailed.Controls.Count == 0) throw new InvalidOperationException("No rule rows were loaded.");
+        mainType.GetMethod("RefreshApp", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(form, null);
+        jump.Invoke(form, new object[] { 0, 11 });
+        jump.Invoke(form, new object[] { 2, 0 });
+        WaitForPage();
+        if(detailed.Controls.Count != 0 || List("shellNewList").Controls.Count != 0 ||
+            !List("enhanceMenusList").Enabled || List("enhanceMenusList").Controls.Count < 2)
+            throw new InvalidOperationException("A cancelled page retained rows or the destination did not finish.");
+        Console.WriteLine("Incremental navigation OK: refresh and rapid page changes discard pending work.");
         int pages = 0;
         foreach(var group in new[] { (0, "GeneralItems"), (1, "TypeItems"), (2, "OtherRuleItems"), (4, "AboutItems") })
         {
@@ -95,11 +131,18 @@ internal static class NavigationSmoke
                 if(timingMode == "sidebar" && form.ToolBar.SelectedIndex == group.Item1 && form.SideBar.SelectedIndex != i)
                     form.SideBar.SelectedIndex = i;
                 else jump.Invoke(form, new object[] { group.Item1, i });
+                double dispatch = elapsed?.Elapsed.TotalMilliseconds ?? 0;
+                WaitForPage();
+                if(group.Item1 == 2 && i < 2)
+                {
+                    var list = List(i == 0 ? "enhanceMenusList" : "detailedEditList");
+                    if(list.Controls.Count < 2 || !list.Enabled) throw new InvalidOperationException("Rule page is incomplete.");
+                }
                 if(elapsed != null)
                 {
                     double load = elapsed.Elapsed.TotalMilliseconds;
                     Application.DoEvents();
-                    Console.WriteLine(FormattableString.Invariant($"Navigation timing {group.Item1}/{i}: {load:F1} ms load, {elapsed.Elapsed.TotalMilliseconds:F1} ms including paint"));
+                    Console.WriteLine(FormattableString.Invariant($"Navigation timing {group.Item1}/{i}: {dispatch:F1} ms dispatch, {load:F1} ms load, {elapsed.Elapsed.TotalMilliseconds:F1} ms including paint"));
                 }
                 if(form.ToolBar.SelectedIndex != group.Item1 || form.SideBar.SelectedIndex != i)
                     throw new InvalidOperationException("Navigation selection did not update.");
@@ -108,6 +151,9 @@ internal static class NavigationSmoke
                 pages++;
             }
         }
+        if(cycles > 0)
+            MeasureCycles(cycles, (group, page) => jump.Invoke(form, new object[] { group, page }), WaitForPage, List);
+
         if(renderDirectory != null)
         {
             Directory.CreateDirectory(renderDirectory);
@@ -116,6 +162,7 @@ internal static class NavigationSmoke
             foreach(var page in new[] { (0, 12, "sendto"), (0, 15, "winx"), (4, 0, "settings") })
             {
                 jump.Invoke(form, new object[] { page.Item1, page.Item2 });
+                WaitForPage();
                 Application.DoEvents();
                 using var bitmap = new Bitmap(form.Width, form.Height);
                 form.DrawToBitmap(bitmap, new Rectangle(Point.Empty, form.Size));
@@ -142,6 +189,61 @@ internal static class NavigationSmoke
             timer.Start();
             Console.WriteLine($"Preview HWND: {form.Handle.ToInt64()}; exits in 120 seconds.");
             Application.Run(form);
+        }
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern uint GetGuiResources(IntPtr process, uint flags);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SendMessageW")]
+    private static extern IntPtr SendMessage(IntPtr handle, int message, IntPtr wParam, IntPtr lParam);
+
+    private static void MeasureCycles(int count, Action<int, int> jump, Action wait, Func<string, Control> list)
+    {
+        using var process = Process.GetCurrentProcess();
+        using var heartbeat = new Timer { Interval = 15 };
+        var clock = new Stopwatch();
+        double previous = 0, longest = 0;
+        void Sample()
+        {
+            double now = clock.Elapsed.TotalMilliseconds;
+            longest = Math.Max(longest, now - previous);
+            previous = now;
+        }
+        heartbeat.Tick += (_, _) => Sample();
+        var pages = new[] { (0, 0, "shellList"), (0, 11, "shellNewList"), (0, 13, "openWithList"),
+            (2, 0, "enhanceMenusList"), (2, 1, "detailedEditList") };
+        var expected = new Dictionary<string, int>();
+        for(int cycle = 1; cycle <= count; cycle++)
+        {
+            foreach(var (group, page, field) in pages)
+            {
+                longest = previous = 0;
+                clock.Restart();
+                heartbeat.Start();
+                jump(group, page);
+                wait();
+                Application.DoEvents();
+                Sample();
+                heartbeat.Stop();
+                clock.Stop();
+                var rows = list(field);
+                if(!rows.Visible || !rows.Enabled || rows.Controls.Count == 0)
+                    throw new InvalidOperationException($"Incomplete list: {field}");
+                if(expected.TryGetValue(field, out int old) && old != rows.Controls.Count)
+                    throw new InvalidOperationException($"Row count changed for {field}: {old} -> {rows.Controls.Count}");
+                expected[field] = rows.Controls.Count;
+                Console.WriteLine(FormattableString.Invariant($"Cycle {cycle} {field}: {rows.Controls.Count} rows, {clock.Elapsed.TotalMilliseconds:F1} ms total, {longest:F1} ms max timer gap"));
+            }
+            // Sample the same lightweight page with no previous list attached.
+            jump(4, 3);
+            wait();
+            Application.DoEvents();
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            Application.DoEvents();
+            Console.WriteLine($"Cycle {cycle} handles: GDI {GetGuiResources(process.Handle, 0)}, USER {GetGuiResources(process.Handle, 1)}");
         }
     }
 
@@ -211,9 +313,15 @@ internal static class NavigationSmoke
         form.Controls.Add(viewport);
         var list = new MyList(viewport);
         var rows = Enumerable.Range(0, 64).Select(index => new MyListItem { Text = $"Scroll test {index}" }).ToArray();
+        if(rows.Any(row => row.Controls["Text"]!.IsHandleCreated))
+            throw new InvalidOperationException("A label created a window before its row was displayed.");
         list.AddItems(rows);
         form.Show();
         form.Update();
+        list.Enabled = false;
+        list.Enabled = true;
+        if(SendMessage(rows[0].Controls["Text"]!.Handle, 0x0084, IntPtr.Zero, IntPtr.Zero) != (IntPtr)(-1))
+            throw new InvalidOperationException("A row label intercepted input after incremental loading.");
         viewport.Focus();
         var focused = form.ActiveControl;
         list.HoveredItem = rows[0];

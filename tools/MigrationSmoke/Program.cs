@@ -28,6 +28,21 @@ internal static class Program
             if(typeof(HighDpi).Assembly.GetName().Version != new Version(10, 0, 0, 0))
                 throw new InvalidOperationException("ContextMenuX version is not 10.0.0.0.");
 
+            string? language = Array.Find(args, value => value.StartsWith("--language=", StringComparison.Ordinal))?.Substring(11);
+            if(language != null)
+            {
+                Environment.SetEnvironmentVariable("APPDATA", Path.Combine(AppContext.BaseDirectory, "language-profile"));
+                CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(language);
+                string home = language switch { "ar-DZ" => "الرئيسية", "en-US" => "Home", _ => throw new ArgumentException(language) };
+                var appStrings = typeof(HighDpi).Assembly.GetType("ContextMenuX.Methods.AppString", true)!;
+                appStrings.GetMethod("LoadStrings")!.Invoke(null, null);
+                var toolbar = appStrings.GetNestedType("ToolBar")!;
+                if((string?)toolbar.GetProperty("Home")!.GetValue(null) != home)
+                    throw new InvalidOperationException("Incorrect language or fallback: " + language);
+                Console.WriteLine($"Language OK: {language} loaded through AppConfig and AppString.");
+                return 0;
+            }
+
             string encodingProbe = Path.Combine(AppContext.BaseDirectory, "encoding-probe.tmp");
             try
             {
@@ -76,7 +91,8 @@ internal static class Program
             Console.WriteLine($"Base window OK; system DPI scale: {HighDpi.DpiScale}.");
 
             string directory = Path.GetDirectoryName(typeof(HighDpi).Assembly.Location)!;
-            string[] required = { "Config/Languages/zh-CN.ini", "Config/Languages/en-US.ini",
+            string[] required = { "ContextMenuX.ShellLauncher.exe", "ContextMenuX.ShellLauncher.dll",
+                "ContextMenuX.ShellLauncher.runtimeconfig.json", "Config/Languages/zh-CN.ini", "Config/Languages/en-US.ini", "Config/Languages/ar-DZ.ini",
                 "Config/Dictionaries/Web/GuidInfosDic.ini", "Config/Dictionaries/Web/DetailedEditDic.xml",
                 "Config/Dictionaries/Web/EnhanceMenusDic.xml", "Config/Dictionaries/Web/UwpModeItemsDic.xml", "LICENSE" };
             foreach(string path in required)
@@ -85,6 +101,8 @@ internal static class Program
             Console.WriteLine("Output content OK. No menu scan, registry write, updater or Explorer restart invoked.");
             if(Array.IndexOf(args, "--commands") >= 0)
                 CommandSmoke.Run(Array.Find(args, value => value.StartsWith("--render-dir=", StringComparison.Ordinal))?.Substring(13));
+            if(Array.IndexOf(args, "--ini") >= 0)
+                IniWriteSmoke.Run();
             if(Array.IndexOf(args, "--files") >= 0)
                 FileSmoke.Run(Array.Find(args, value => value.StartsWith("--render-dir=", StringComparison.Ordinal))?.Substring(13));
             if(Array.IndexOf(args, "--directories") >= 0)

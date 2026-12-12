@@ -7,7 +7,9 @@ internal static class ShellNewConfigSmoke
     internal static void Run(string root, Action<bool, string> check)
     {
         Assembly assembly = typeof(RegistryTreeOperations).Assembly;
-        MethodInfo set = assembly.GetType("ContextMenuX.Controls.ShellNewItem", true)!.GetMethod("SetBeforeSeparator", BindingFlags.Static | BindingFlags.NonPublic)!;
+        Type itemType = assembly.GetType("ContextMenuX.Controls.ShellNewItem", true)!;
+        const BindingFlags flags = BindingFlags.Static | BindingFlags.NonPublic;
+        MethodInfo set = itemType.GetMethod("SetBeforeSeparator", flags)!;
         string path = root + @"\ShellNewConfig";
         string config = path + @"\Config";
         Type appConfig = assembly.GetType("ContextMenuX.Methods.AppConfig", true)!;
@@ -28,5 +30,32 @@ internal static class ShellNewConfigSmoke
         using(var key = RegistryEx.GetRegistryKey(config, true)) key.DeleteValue("External");
         set.Invoke(null, new object[] { path, false });
         using(var key = RegistryEx.GetRegistryKey(config)) check(key != null && key.ValueCount == 0, "empty ShellNew Config remains available for value restoration");
+
+        MethodInfo readText = itemType.GetMethod("TryReadInitialText", flags)!;
+        MethodInfo saveText = itemType.GetMethod("SaveInitialText", flags)!;
+        object?[] readArgs = { path, null };
+        using var shellNew = RegistryEx.GetRegistryKey(path, true);
+        check((bool)readText.Invoke(null, readArgs)! && readArgs[1] == null, "Missing ShellNew data can be initialized as text");
+        saveText.Invoke(null, new object?[] { path, null, "original" });
+        check((bool)readText.Invoke(null, readArgs)! && (string?)readArgs[1] == "original" &&
+            shellNew.GetValueKind("Data") == RegistryValueKind.String, "ShellNew text data round-trips as REG_SZ");
+        byte[] template = { 0, 255, 128, 1 };
+        shellNew.SetValue("Data", template, RegistryValueKind.Binary);
+        check(!(bool)readText.Invoke(null, readArgs)!, "Binary ShellNew templates do not offer text editing");
+        try
+        {
+            saveText.Invoke(null, new object[] { path, "original", "replacement" });
+            throw new InvalidOperationException("Expected stale text edit rejection");
+        }
+        catch(TargetInvocationException error) when(error.InnerException is IOException) { }
+        MethodInfo guardedWrite = typeof(RegistryEx).GetMethod("SetShellNewText", flags)!;
+        try
+        {
+            guardedWrite.Invoke(null, new object[] { path, "original", "replacement" });
+            throw new InvalidOperationException("Expected stale backend write rejection");
+        }
+        catch(TargetInvocationException error) when(error.InnerException is IOException) { }
+        check(shellNew.GetValueKind("Data") == RegistryValueKind.Binary && ((byte[])shellNew.GetValue("Data")!).SequenceEqual(template),
+            "Both the editor and the guarded backend refuse to replace a binary template with text");
     }
 }

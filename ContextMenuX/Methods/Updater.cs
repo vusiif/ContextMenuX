@@ -27,8 +27,7 @@ namespace ContextMenuX.Methods
             {
                 AppConfig.LastCheckUpdateTime = DateTime.Today;
                 string directory = AppConfig.LangsDir;
-                string url = AppConfig.RequestUseGithub ? AppConfig.GithubLangsRawDir : AppConfig.GiteeLangsRawDir;
-                var result = await Task.Run(() => UpdateLanguages(directory, url));
+                var result = await UpdateLanguagesAsync(directory, AppConfig.RequestUseGithub);
                 if(!isManual) return;
 
                 if(result.Failed.Count > 0)
@@ -45,18 +44,27 @@ namespace ContextMenuX.Methods
             finally { UpdateLock.Release(); }
         }
 
-        private static (List<string> Updated, List<string> Failed) UpdateLanguages(string directory, string url)
+        private static async Task<(List<string> Updated, List<string> Failed)> UpdateLanguagesAsync(string directory, bool useGithub)
         {
             var updated = new List<string>();
             var failed = new List<string>();
-            foreach(string path in Directory.EnumerateFiles(directory, "*.ini"))
+            string url = useGithub ? AppConfig.GithubLangsRawDir : AppConfig.GiteeLangsRawDir;
+            string api = useGithub ? AppConfig.GithubLangsApi : AppConfig.GiteeLangsApi;
+            string[] paths = Directory.GetFiles(directory, "*.ini");
+            if(paths.Length == 0) return (updated, failed);
+            var sources = UAWebClient.LanguageSources(await UAWebClient.GetWebJsonToXmlAsync(api).ConfigureAwait(false));
+            foreach(string path in paths)
             {
                 string name = Path.GetFileName(path);
-                using(var client = new UAWebClient())
+                // Retain direct downloads when the catalog API is unavailable but the raw host works.
+                string source = name;
+                if(sources.Count != 0 && !sources.TryGetValue(Path.GetFileNameWithoutExtension(name), out source))
                 {
-                    bool success = client.DownloadLanguage(path, $"{url}/{Uri.EscapeDataString(name)}");
-                    (success ? updated : failed).Add(name);
+                    failed.Add(name);
+                    continue;
                 }
+                bool success = await UAWebClient.DownloadLanguageAsync(path, $"{url}/{Uri.EscapeDataString(source)}").ConfigureAwait(false);
+                (success ? updated : failed).Add(name);
             }
             return (updated, failed);
         }

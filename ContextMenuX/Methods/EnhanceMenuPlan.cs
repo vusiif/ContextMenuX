@@ -14,6 +14,7 @@ namespace ContextMenuX.Methods
     {
         internal RegistryTreeOperations.Tree Tree { get; private set; }
         readonly Dictionary<string, byte[]> scripts = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+        internal IEnumerable<string> ScriptPaths => scripts.Keys;
         internal string FirstScript => scripts.Keys.FirstOrDefault();
         int nodes;
 
@@ -36,7 +37,7 @@ namespace ContextMenuX.Methods
         internal string Create(string path)
         {
             if(Tree == null) return null;
-            return RegistryEx.CreateTree(path, Tree, WriteScripts);
+            return RegistryEx.CreateTree(path, Tree, WriteScripts, backup => GuardedFiles.History.Restore(backup));
         }
 
         static bool Applies(XmlNode node) => node is XmlElement && XmlDicHelper.FileExists(node)

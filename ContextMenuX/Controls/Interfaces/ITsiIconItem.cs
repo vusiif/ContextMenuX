@@ -11,7 +11,6 @@ namespace ContextMenuX.Controls.Interfaces
         string IconLocation { get; set; }
         string IconPath { get; set; }
         int IconIndex { get; set; }
-        Image Image { get; set; }
         Icon ItemIcon { get; }
     }
 
@@ -32,7 +31,11 @@ namespace ContextMenuX.Controls.Interfaces
                         if(image == null) return;
                         item.IconPath = dlg.IconPath;
                         item.IconIndex = dlg.IconIndex;
-                        try { item.IconLocation = $"{dlg.IconPath},{dlg.IconIndex}"; item.Image = image; }
+                        try
+                        {
+                            item.IconLocation = $"{dlg.IconPath},{dlg.IconIndex}";
+                            ((MyListItem)item).SetOwnedImage(image);
+                        }
                         catch(System.Exception error) { image.Dispose(); AppMessageBox.Show("图标保存未完成，请刷新核对。\r\n" + error.Message); }
                     }
                 }

@@ -2,6 +2,7 @@
 using ContextMenuX.Controls.Interfaces;
 using Microsoft.Win32;
 using System;
+using System.Windows.Forms;
 using System.Xml;
 
 namespace ContextMenuX.Controls
@@ -21,8 +22,24 @@ namespace ContextMenuX.Controls
             }
             set
             {
-                if(value) EnhanceMenuPlan.Build(ItemXE).Create(RegPath);
-                else RegistryEx.DeleteKeyTree(RegPath);
+                if(!value)
+                {
+                    RegistryEx.DeleteKeyTree(RegPath);
+                    return;
+                }
+
+                var plan = EnhanceMenuPlan.Build(ItemXE);
+                bool userRule = XmlDicHelper.EnhanceMenusDic.Count > 1 &&
+                    ReferenceEquals(ItemXE.OwnerDocument, XmlDicHelper.EnhanceMenusDic[1]);
+                if(userRule || plan.FirstScript != null)
+                {
+                    string source = userRule ? AppConfig.UserEnhanceMenusDic : "程序内置规则";
+                    string scripts = plan.FirstScript == null ? "" :
+                        "\r\n以下文件将写入或替换，请确认目录可信：\r\n" + string.Join("\r\n", plan.ScriptPaths);
+                    if(AppMessageBox.Show($"规则来源：{source}\r\n将创建菜单：{RegPath}{scripts}\r\n仅启用你信任的命令。是否继续？",
+                        MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+                }
+                plan.Create(RegPath);
             }
         }
 

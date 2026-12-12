@@ -7,11 +7,18 @@ namespace ContextMenuX.Methods
     {
         private const string LocalizedFileNames = "LocalizedFileNames";
 
-        public static string GetDesktopIniPath(string filePath) => $@"{Path.GetDirectoryName(filePath)}\desktop.ini";
+        public static string GetDesktopIniPath(string filePath)
+        {
+            if(string.IsNullOrWhiteSpace(filePath)) return null;
+            string directory = Path.GetDirectoryName(filePath);
+            return Path.Combine(string.IsNullOrEmpty(directory) ? "." : directory, "desktop.ini");
+        }
 
         public static void DeleteLocalizedFileNames(string filePath)
         {
-            IniWriter writer = new IniWriter(GetDesktopIniPath(filePath));
+            string iniPath = GetDesktopIniPath(filePath);
+            if(iniPath == null) return;
+            IniWriter writer = new IniWriter(iniPath);
             string fileName = Path.GetFileName(filePath);
             writer.DeleteKey(LocalizedFileNames, fileName);
         }

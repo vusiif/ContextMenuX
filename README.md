@@ -41,7 +41,11 @@ dotnet publish ContextMenuX/ContextMenuX.csproj -c Release -p:PublishProfile=Por
 
 树级复制/移动/删除现会强制保留带 SHA256 的数据快照并校验结果。“程序设置”中右键备份目录图标，可将快照数据恢复到新位置；不覆盖已有项，不自动还原权限。详见[写入保护与恢复说明](docs/security/REGISTRY_TREE_OPERATIONS.md)。本轮版本仍需虚拟机写入回归，之前 Tiny10 启动证据对应较早的迁移归档。
 
-默认迁移检查覆盖资源解码、编码、基础窗体和旁置文件。`--navigation` 额外读取真实菜单，验证 MainForm 的 33 页导航、刷新和六处注册表快照；测试不执行菜单编辑或在线更新，文件页面使用独立测试目录。扫描路径的隐式权限接管及 WinX 加载自动改名已移除，详见[运行回归记录](docs/migration/READ_ONLY_NAVIGATION.md)。Tiny10 19044 无全局 .NET 环境下的人工启动已通过实际主界面截图确认，见[干净机记录](docs/migration/CLEAN_MACHINE_RESULT.md)；当前发布包的干净机启动和完整菜单操作仍待验证。在线更新仅刷新显示语言。菜单规则使用程序内置字典和 `Config/Dictionaries/User/` 中的本地规则。新建的 ShellExecute 命令依赖同目录下的 `ContextMenuX.ShellLauncher.exe`；移动安装目录后，需要重新保存这些命令。
+默认迁移检查覆盖资源解码、编码、基础窗体和旁置文件。`--navigation` 额外读取真实菜单，验证 MainForm 的 33 页导航、刷新和六处注册表快照；测试不执行菜单编辑或在线更新，文件页面使用独立测试目录。扫描路径的隐式权限接管及 WinX 加载自动改名已移除，详见[运行回归记录](docs/migration/READ_ONLY_NAVIGATION.md)。Tiny10 19044 无全局 .NET 环境下的人工启动已通过实际主界面截图确认，见[干净机记录](docs/migration/CLEAN_MACHINE_RESULT.md)；当前发布包的干净机启动和完整菜单操作仍待验证。在线更新仅刷新显示语言。菜单规则使用程序内置字典和 `Config/Dictionaries/User/` 中的本地规则。新建的 ShellExecute 命令依赖同目录下的 `ContextMenuX.ShellLauncher.exe`；移动安装目录后，在“更改命令”中选择“更新启动器路径”并保存。旧版生成的标准命令可在同一窗口选择“转换旧 ShellExecute 命令”，核对预览后保存。不会批量改写已有菜单。
+
+本地规则能指定命令、脚本及配置修改。仅使用可信规则，并确保程序目录和配置目录不允许不受信任的用户写入。程序优先使用旁置的 Config，缺失时使用 %APPDATA%\ContextMenuX\Config。增强菜单生成的脚本位于配置目录的 Programs 子目录。
+
+在 Windows x64 下运行 `./tools/Invoke-Validation.ps1` 可执行 Debug 和 Release 回归，包括独立语言进程、文件测试、界面导航和临时 HKCU 注册表读写。结果保存在 `.sandbox-test/` 下。详见[问题清单与验收状态](docs/audit/10_REMEDIATION_TRACKER.md)。
 
 ## 运行截图
 ![](Screenshot/Screenshot.png)

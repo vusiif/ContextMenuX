@@ -22,7 +22,8 @@
     <!-- Settings is an unused, empty Framework settings wrapper; configuration uses INI files. -->
     <Compile Remove="Properties\Settings.Designer.cs" />
     <None Remove="App.config" />
-    <None Include="..\languages\*" Exclude="..\languages\zh-CN.ini" Link="Config\Languages\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="..\languages\*.ini" Exclude="..\languages\zh-CN.ini" Link="Config\Languages\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="..\languages\ar-DZ عربية" Link="Config\Languages\ar-DZ.ini" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Update="Properties\Resources\Texts\AppLanguageDic.ini" Link="Config\Languages\zh-CN.ini" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Update="Properties\Resources\Texts\*.xml;Properties\Resources\Texts\GuidInfosDic.ini" Link="Config\Dictionaries\Web\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="..\LICENSE" Link="LICENSE" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

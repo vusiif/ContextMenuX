@@ -1,45 +1,53 @@
 ﻿using System;
 using System.Diagnostics;
+using System.Collections.Generic;
 using System.IO;
-using System.Net;
+using System.Net.Http;
+using System.Threading.Tasks;
 using System.Runtime.Serialization.Json;
 using System.Text;
 using System.Xml;
 
 namespace ContextMenuX.Controls
 {
-    public sealed class UAWebClient : WebClient
+    internal static class UAWebClient
     {
-        public UAWebClient()
+        private static readonly HttpClient Client = CreateClient();
+
+        private static HttpClient CreateClient()
         {
-            // Let Windows and .NET negotiate the supported TLS protocol.
-            //网络传输默认文本编码 UTF-8
-            this.Encoding = Encoding.UTF8;
-            //远程服务器返回错误: (403) 已禁止
-            //浏览器 F12 console 输入 console.log(navigator.userAgent); 获取 User Agent
-            this.Headers.Add("User-Agent",
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) " +
-                "Chrome/90.0.4430.212 Safari/537.36 Edg/90.0.818.66");
+            var client = new HttpClient
+            {
+                Timeout = TimeSpan.FromSeconds(20),
+                MaxResponseContentBufferSize = 2 * 1024 * 1024
+            };
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("ContextMenuX");
+            return client;
         }
 
-        /// <summary>获取网页文本</summary>
-        public string GetWebString(string url)
+        internal static async Task<bool> DownloadLanguageAsync(string filePath, string fileUrl)
         {
             try
             {
-                string str = this.DownloadString(url);
-                str = str?.ReplaceLineEndings(Environment.NewLine);
-                return str;
+                byte[] bytes = await Client.GetByteArrayAsync(fileUrl).ConfigureAwait(false);
+                return SaveLanguage(filePath, bytes);
             }
-            catch { return null; }
+            catch(Exception error) when(error is HttpRequestException or OperationCanceledException)
+            {
+                Trace.WriteLine(error);
+                return false;
+            }
         }
 
-        /// <summary>将网络文本写入本地文件</summary>
-        /// <param name="filePath">本地文件路径</param>
-        /// <param name="fileUrl">网络文件Raw路径</param>
-        internal bool DownloadLanguage(string filePath, string fileUrl)
+        internal static bool SaveLanguage(string filePath, byte[] bytes)
         {
-            string contents = GetWebString(fileUrl);
+            // Bundled languages include both UTF-8 and BOM-prefixed UTF-16.
+            Encoding encoding = bytes.AsSpan().StartsWith(Encoding.Unicode.Preamble) ? new UnicodeEncoding(false, true, true)
+                : bytes.AsSpan().StartsWith(Encoding.BigEndianUnicode.Preamble) ? new UnicodeEncoding(true, true, true)
+                : new UTF8Encoding(false, true);
+            string contents;
+            try { contents = encoding.GetString(bytes).TrimStart('\uFEFF').ReplaceLineEndings(Environment.NewLine); }
+            catch(DecoderFallbackException) { return false; }
             if(string.IsNullOrWhiteSpace(contents)) return false;
             var language = new ContextMenuX.Methods.IniReader(new StringBuilder(contents));
             if(string.IsNullOrWhiteSpace(language.GetValue("General", "Language"))) return false;
@@ -77,20 +85,46 @@ namespace ContextMenuX.Controls
             }
         }
 
+        internal static Dictionary<string, string> LanguageSources(XmlDocument catalog)
+        {
+            var sources = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if(catalog?.DocumentElement == null) return sources;
+            foreach(XmlNode entry in catalog.DocumentElement.ChildNodes)
+            {
+                string name = entry.SelectSingleNode("name")?.InnerText;
+                if(entry.SelectSingleNode("type")?.InnerText != "file" || string.IsNullOrEmpty(name)) continue;
+                // Only this bundled legacy filename is allowed without the .ini extension.
+                if(name == "ar-DZ عربية")
+                {
+                    sources.TryAdd("ar-DZ", name);
+                    continue;
+                }
+                if(name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+                    !string.Equals(Path.GetExtension(name), ".ini", StringComparison.OrdinalIgnoreCase)) continue;
+                string language = Path.GetFileNameWithoutExtension(name);
+                if(!string.IsNullOrWhiteSpace(language)) sources[language] = name;
+            }
+            return sources;
+        }
+
         /// <summary>获取网页Json文本并加工为Xml</summary>
-        public XmlDocument GetWebJsonToXml(string url)
+        internal static async Task<XmlDocument> GetWebJsonToXmlAsync(string url)
         {
             try
             {
-                byte[] bytes = this.DownloadData(url);
-                using(XmlReader xReader = JsonReaderWriterFactory.CreateJsonReader(bytes, XmlDictionaryReaderQuotas.Max))
+                byte[] bytes = await Client.GetByteArrayAsync(url).ConfigureAwait(false);
+                using(XmlReader xReader = JsonReaderWriterFactory.CreateJsonReader(bytes, new XmlDictionaryReaderQuotas()))
                 {
                     XmlDocument doc = new XmlDocument();
                     doc.Load(xReader);
                     return doc;
                 }
             }
-            catch { return null; }
+            catch(Exception error) when(error is HttpRequestException or OperationCanceledException or XmlException)
+            {
+                Trace.WriteLine(error);
+                return null;
+            }
         }
     }
 }

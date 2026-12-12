@@ -27,7 +27,7 @@ namespace ContextMenuX.Controls
             {
                 regPath = value;
                 this.Text = this.ItemText;
-                this.Image = this.ItemImage;
+                this.SetOwnedIcon(ItemIcon, AppImage.NotFound);
             }
         }
         public string ValueName => null;
@@ -70,14 +70,13 @@ namespace ContextMenuX.Controls
             set
             {
                 RegistryEx.SetValue(RegPath, "", value);
-                this.Image = this.ItemImage;
+                this.SetOwnedIcon(ItemIcon, AppImage.NotFound);
             }
         }
 
         public string SearchText => $@"{AppString.SideBar.IEMenu} {Text}";
         public string ItemFilePath => ObjectPath.ExtractFilePath(ItemCommand);
         private Icon ItemIcon => ResourceIcon.GetIcon(ItemFilePath) ?? ResourceIcon.GetExtensionIcon(ItemFilePath);
-        private Image ItemImage => ItemIcon?.ToBitmap() ?? AppImage.NotFound;
 
         public MenuButton BtnShowMenu { get; set; }
         public VisibleCheckBox ChkVisible { get; set; }

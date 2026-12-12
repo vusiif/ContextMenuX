@@ -61,13 +61,13 @@ namespace ContextMenuX.Controls
                 case PathType.File:
                     tip = AppString.Menu.FileLocation;
                     this.Text = Path.GetFileNameWithoutExtension(groupPath);
-                    this.Image = ResourceIcon.GetExtensionIcon(groupPath).ToBitmap();
+                    this.SetOwnedIcon(ResourceIcon.GetExtensionIcon(groupPath), AppImage.File);
                     openPath = () => ExternalProgram.JumpExplorer(groupPath, AppConfig.OpenMoreExplorer);
                     break;
                 case PathType.Directory:
                     tip = AppString.Menu.FileLocation;
                     this.Text = Path.GetFileNameWithoutExtension(groupPath);
-                    this.Image = ResourceIcon.GetFolderIcon(groupPath).ToBitmap();
+                    this.SetOwnedIcon(ResourceIcon.GetFolderIcon(groupPath), AppImage.Folder);
                     openPath = () => ExternalProgram.OpenDirectory(this.GroupPath);
                     break;
                 case PathType.Registry:
@@ -77,7 +77,9 @@ namespace ContextMenuX.Controls
             }
             this.PathType = pathType;
             this.GroupPath = groupPath;
-            this.Font = new Font(this.Font, FontStyle.Bold);
+            var groupFont = new Font(this.Font, FontStyle.Bold);
+            this.Font = groupFont;
+            Disposed += (_, _) => groupFont.Dispose();
             this.AddCtrs(new[] { btnFold, btnOpenPath });
             this.ContextMenuStrip.Items.AddRange(new[] { tsiFoldAll, tsiUnfoldAll });
             this.MouseDown += (sender, e) =>

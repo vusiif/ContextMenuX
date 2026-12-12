@@ -16,7 +16,7 @@ namespace ContextMenuX.Controls
             this.UwpName = uwpName;
             this.InitializeComponents();
             this.Visible = UwpHelper.GetPackageName(uwpName) != null;
-            this.Image = GuidInfo.GetImage(guid);
+            this.SetOwnedImage(GuidInfo.CloneImage(guid));
             this.Text = this.ItemText;
         }
 
@@ -39,17 +39,7 @@ namespace ContextMenuX.Controls
             }
             set
             {
-                foreach(string path in GuidBlockedList.BlockedPaths)
-                {
-                    if(value)
-                    {
-                        RegistryEx.DeleteValue(path, Guid.ToString("B"));
-                    }
-                    else
-                    {
-                        RegistryEx.SetValue(path, Guid.ToString("B"), "");
-                    }
-                }
+                RegistryEx.SetExtensionBlocked(GuidBlockedList.BlockedPaths, Guid.ToString("B"), !value);
                 ExplorerRestarter.Show();
             }
         }

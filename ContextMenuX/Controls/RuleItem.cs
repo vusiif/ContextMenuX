@@ -17,7 +17,6 @@ namespace ContextMenuX.Controls
             this.RestartExplorer = info.RestartExplorer;
             BtnShowMenu = new MenuButton(this);
             TsiSearch = new WebSearchMenuItem(this);
-            this.ContextMenuStrip = new ContextMenuStrip();
             this.ContextMenuStrip.Items.Add(TsiSearch);
         }
 
@@ -337,7 +336,9 @@ namespace ContextMenuX.Controls
             this.ContextMenuStrip.Items.AddRange(new ToolStripItem[] { new ToolStripSeparator(), TsiRegLocation });
             this.Rule = rule;
             LblValue.Text = ItemValue;
-            LblValue.Font = new Font(this.Font.FontFamily, this.Font.Size + 3F);
+            var valueFont = new Font(this.Font.FontFamily, this.Font.Size + 3F);
+            LblValue.Font = valueFont;
+            LblValue.Disposed += (_, _) => valueFont.Dispose();
             LblValue.MouseDown += (sender, e) =>
             {
                 using(InputDialog dlg = new InputDialog())
@@ -473,7 +474,9 @@ namespace ContextMenuX.Controls
             this.AddCtr(LblValue);
             ToolTipBox.SetToolTip(LblValue, info.Tip);
             LblValue.Text = ItemValue;
-            LblValue.Font = new Font(this.Font.FontFamily, this.Font.Size + 3F);
+            var valueFont = new Font(this.Font.FontFamily, this.Font.Size + 3F);
+            LblValue.Font = valueFont;
+            LblValue.Disposed += (_, _) => valueFont.Dispose();
             LblValue.MouseDown += (sender, e) =>
             {
                 using(InputDialog dlg = new InputDialog())

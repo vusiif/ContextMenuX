@@ -43,6 +43,15 @@ internal static class RegistrationSafetySmoke
         Reject<IOException>(() => ops.CreateShellNew(root + @"\MissingExtension", "Type", null!));
         check(!Exists(root + @"\MissingExtension"), "Missing extension is not silently registered");
 
+        Reject<IOException>(() => new RefusedRoot(backups).CreateShellNew(missing, "Refused.Type", null!));
+        check(Registry.GetValue(missing, "", null) == null && !Exists(missing + @"\ShellNew"),
+            "Refused ShellNew creation restores an unchanged fallback association");
+        var conflict = new RefusedRoot(backups, () => Registry.SetValue(missing, "", "Externally.Edited"));
+        Reject<IOException>(() => conflict.CreateShellNew(missing, "Refused.Type", null!));
+        check((string?)Registry.GetValue(missing, "", null) == "Externally.Edited" && !Exists(missing + @"\ShellNew"),
+            "Failed ShellNew creation preserves an externally edited association");
+        using(var key = RegistryEx.GetRegistryKey(missing, true)) key.DeleteValue("");
+
         string blocker = Path.Combine(output, "registration-backup-blocker");
         File.WriteAllText(blocker, "fixture");
         Reject<IOException>(() => new RegistryTreeOperations(blocker).CreateShellNew(missing, "Type", null!));

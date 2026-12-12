@@ -20,7 +20,9 @@ namespace ContextMenuX.Controls
             this.SuspendLayout();
             this.Dock = DockStyle.Fill;
             this.Font = SystemFonts.MenuFont;
-            this.Font = new Font(this.Font.FontFamily, this.Font.Size + 1F);
+            var pageFont = new Font(this.Font.FontFamily, this.Font.Size + 1F);
+            this.Font = pageFont;
+            Disposed += (_, _) => pageFont.Dispose();
             this.Controls.AddRange(new Control[] { cmbLanguages, btnOpenDir, btnDownLoad, btnTranslate, lblThank, pnlTranslators });
             this.VisibleChanged += (sender, e) => this.SetEnabled(this.Visible);
             cmbLanguages.SelectionChangeCommitted += (sender, e) => ChangeLanguage();
@@ -38,7 +40,11 @@ namespace ContextMenuX.Controls
             ToolTipBox.SetToolTip(btnOpenDir, AppString.Menu.FileLocation);
             ToolTipBox.SetToolTip(btnDownLoad, AppString.Dialog.DownloadLanguages);
             ToolTipBox.SetToolTip(btnTranslate, AppString.Dialog.TranslateTool);
-            lblHeader.Font = new Font(this.Font, FontStyle.Bold);
+            var headerFont = new Font(this.Font, FontStyle.Bold);
+            lblHeader.Font = headerFont;
+            lblHeader.Disposed += (_, _) => headerFont.Dispose();
+            var thankFont = lblThank.Font;
+            lblThank.Disposed += (_, _) => thankFont.Dispose();
             cmbLanguages.AutosizeDropDownWidth();
             this.OnResize(null);
             this.ResumeLayout();
@@ -92,7 +98,7 @@ namespace ContextMenuX.Controls
             languages.Add("default");
             pnlTranslators.SuspendLayout();
             pnlTranslators.Controls.Remove(lblHeader);
-            foreach(Control ctr in pnlTranslators.Controls) ctr.Dispose();
+            while(pnlTranslators.Controls.Count > 0) pnlTranslators.Controls[0].Dispose();
             pnlTranslators.Controls.Clear();
             pnlTranslators.Controls.Add(lblHeader);
             if(Directory.Exists(AppConfig.LangsDir))
@@ -134,7 +140,9 @@ namespace ContextMenuX.Controls
                             {
                                 toolTip.SetToolTip(ctrTranslators[i], url);
                                 ctrTranslators[i].ForeColor = Color.SkyBlue;
-                                ctrTranslators[i].Font = new Font(ctrTranslators[i].Font, FontStyle.Underline);
+                                var linkFont = new Font(ctrTranslators[i].Font, FontStyle.Underline);
+                                ctrTranslators[i].Font = linkFont;
+                                ctrTranslators[i].Disposed += (_, _) => linkFont.Dispose();
                                 ctrTranslators[i].Click += (sender, e) => ExternalProgram.OpenWebUrl(url);
                             }
                         }
@@ -200,16 +208,12 @@ namespace ContextMenuX.Controls
             btnDownLoad.Enabled = false;
             try
             {
-                using var client = new UAWebClient();
-                string apiUrl = AppConfig.RequestUseGithub ? AppConfig.GithubLangsApi : AppConfig.GiteeLangsApi;
-                XmlDocument doc = await Task.Run(() => client.GetWebJsonToXml(apiUrl));
+                bool useGithub = AppConfig.RequestUseGithub;
+                string apiUrl = useGithub ? AppConfig.GithubLangsApi : AppConfig.GiteeLangsApi;
+                XmlDocument doc = await UAWebClient.GetWebJsonToXmlAsync(apiUrl);
                 if(IsDisposed) return;
-                string[] langs = doc?.DocumentElement?.ChildNodes.Cast<XmlNode>()
-                    .Select(node => node.SelectSingleNode("name")?.InnerText)
-                    .Where(name => !string.IsNullOrEmpty(name) && name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0
-                        && string.Equals(Path.GetExtension(name), ".ini", StringComparison.OrdinalIgnoreCase))
-                    .Select(Path.GetFileNameWithoutExtension).Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
-                    ?? Array.Empty<string>();
+                var sources = UAWebClient.LanguageSources(doc);
+                string[] langs = sources.Keys.ToArray();
                 if(langs.Length == 0)
                 {
                     AppMessageBox.Show(AppString.Message.WebDataReadFailed);
@@ -226,9 +230,9 @@ namespace ContextMenuX.Controls
                     {
                         string fileName = $"{dlg.Selected}.ini";
                         string filePath = $@"{AppConfig.LangsDir}\{fileName}";
-                        string dirUrl = AppConfig.RequestUseGithub ? AppConfig.GithubLangsRawDir : AppConfig.GiteeLangsRawDir;
-                        string fileUrl = $"{dirUrl}/{Uri.EscapeDataString(fileName)}";
-                        bool flag = await Task.Run(() => client.DownloadLanguage(filePath, fileUrl));
+                        string dirUrl = useGithub ? AppConfig.GithubLangsRawDir : AppConfig.GiteeLangsRawDir;
+                        string fileUrl = $"{dirUrl}/{Uri.EscapeDataString(sources[dlg.Selected])}";
+                        bool flag = await UAWebClient.DownloadLanguageAsync(filePath, fileUrl);
                         if(IsDisposed) return;
                         if(!flag)
                         {
@@ -241,9 +245,9 @@ namespace ContextMenuX.Controls
                         else
                         {
                             this.LoadLanguages();
-                            string language = new IniWriter(filePath).GetValue("General", "Language");
-                            if(language == "") language = dlg.Selected;
-                            cmbLanguages.Text = language;
+                            int selected = languages.FindIndex(name => name.Equals(dlg.Selected, StringComparison.OrdinalIgnoreCase));
+                            if(selected < 0) return;
+                            cmbLanguages.SelectedIndex = selected;
                             ChangeLanguage();
                         }
                     }

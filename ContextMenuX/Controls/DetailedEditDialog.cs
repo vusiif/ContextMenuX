@@ -16,7 +16,8 @@ namespace ContextMenuX.Controls
             using(DetailedEditList list = new DetailedEditList())
             {
                 var location = GuidInfo.GetIconLocation(this.GroupGuid);
-                frm.Icon = ResourceIcon.GetIcon(location.IconPath, location.IconIndex);
+                using var icon = ResourceIcon.GetIcon(location.IconPath, location.IconIndex);
+                frm.Icon = icon;
                 frm.Text = AppString.Dialog.DetailedEdit.Replace("%s", GuidInfo.GetText(this.GroupGuid));
                 frm.TopMost = AppConfig.TopMost;
                 frm.AddList(list);

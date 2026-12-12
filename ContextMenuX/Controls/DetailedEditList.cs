@@ -13,14 +13,17 @@ namespace ContextMenuX.Controls
     {
         public Guid GroupGuid { get; set; }
 
-        public override void LoadItems()
+        internal override IEnumerable<object> LoadSteps()
         {
-            base.LoadItems();
+            AddSwitchItem();
             int index = this.UseUserDic ? 1 : 0;
             XmlDocument doc = XmlDicHelper.DetailedEditDic[index];
-            if(doc?.DocumentElement == null) return;
+            if(doc?.DocumentElement == null) yield break;
             foreach(XmlNode groupXN in doc.DocumentElement.ChildNodes)
             {
+                yield return null;
+                FoldGroupItem groupItem = null;
+                bool isIniGroup;
                 try
                 {
                     List<Guid> guids = new List<Guid>();
@@ -34,8 +37,7 @@ namespace ContextMenuX.Controls
                     }
                     if(guidList.Count > 0 && guids.Count == 0) continue;
 
-                    FoldGroupItem groupItem;
-                    bool isIniGroup = groupXN.SelectSingleNode("IsIniGroup") != null;
+                    isIniGroup = groupXN.SelectSingleNode("IsIniGroup") != null;
                     string attribute = isIniGroup ? "FilePath" : "RegPath";
                     ObjectPath.PathType pathType = isIniGroup ? ObjectPath.PathType.File : ObjectPath.PathType.Registry;
                     groupItem = new FoldGroupItem(groupXN.SelectSingleNode(attribute)?.InnerText, pathType);
@@ -47,7 +49,7 @@ namespace ContextMenuX.Controls
                     {
                         groupItem.Tag = guids;
                         if(groupItem.Text.IsNullOrWhiteSpace()) groupItem.Text = GuidInfo.GetText(guids[0]);
-                        groupItem.Image = GuidInfo.GetImage(guids[0]);
+                        groupItem.SetOwnedImage(GuidInfo.CloneImage(guids[0]));
                         string filePath = GuidInfo.GetFilePath(guids[0]);
                         string clsidPath = GuidInfo.GetClsidPath(guids[0]);
                         if(filePath != null || clsidPath != null) groupItem.ContextMenuStrip.Items.Add(new ToolStripSeparator());
@@ -67,10 +69,22 @@ namespace ContextMenuX.Controls
                     XmlNode iconXN = groupXN.SelectSingleNode("Icon");
                     using(Icon icon = ResourceIcon.GetIcon(iconXN?.InnerText))
                     {
-                        if(icon != null) groupItem.Image = icon.ToBitmap();
+                        if(icon != null) groupItem.SetOwnedImage(icon.ToBitmap());
                     }
                     this.AddItem(groupItem);
+                }
+                catch
+                {
+                    groupItem?.Dispose();
+                    continue;
+                }
 
+                int beforeRules = Controls.Count;
+                foreach(var step in LoadRules()) yield return step;
+                groupItem.Visible = Controls.Count > beforeRules;
+
+                IEnumerable<object> LoadRules()
+                {
                     string GetRuleFullRegPath(string regPath)
                     {
                         if(string.IsNullOrEmpty(regPath)) regPath = groupItem.GroupPath;
@@ -80,10 +94,11 @@ namespace ContextMenuX.Controls
 
                     foreach(XmlElement itemXE in groupXN.SelectNodes("Item"))
                     {
+                        yield return null;
+                        RuleItem ruleItem = null;
                         try
                         {
                             if(!XmlDicHelper.JudgeOSVersion(itemXE)) continue;
-                            RuleItem ruleItem;
                             ItemInfo info = new ItemInfo();
                             foreach(XmlElement textXE in itemXE.SelectNodes("Text"))
                             {
@@ -214,11 +229,9 @@ namespace ContextMenuX.Controls
                             ruleItem.HasImage = ruleItem.Image != null;
                             ruleItem.Indent();
                         }
-                        catch { continue; }
+                        catch { ruleItem?.Dispose(); }
                     }
-                    groupItem.SetVisibleWithSubItemCount();
                 }
-                catch { continue; }
             }
         }
     }

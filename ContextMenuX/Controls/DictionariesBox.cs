@@ -16,7 +16,9 @@ namespace ContextMenuX.Controls
             this.Dock = DockStyle.Fill;
             this.Controls.AddRange(pages);
             this.Font = SystemFonts.MenuFont;
-            this.Font = new Font(this.Font.FontFamily, this.Font.Size + 1F);
+            var pageFont = new Font(this.Font.FontFamily, this.Font.Size + 1F);
+            this.Font = pageFont;
+            Disposed += (_, _) => pageFont.Dispose();
             cms.Items.AddRange(items);
             for(int i = 0; i < 6; i++)
             {

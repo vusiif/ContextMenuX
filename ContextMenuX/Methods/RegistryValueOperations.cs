@@ -19,6 +19,50 @@ namespace ContextMenuX.Methods
         public string DeleteValue(string path, string name, bool throwOnMissing = false) =>
             ChangeValue(path, CheckValueName(name), null, "DeleteValue", throwOnMissing);
 
+        internal void SetShellNewText(string path, string original, string text)
+        {
+            var expected = original == null ? null : EncodeValue("Data", original, RegistryValueKind.String);
+            ChangeValue(path, "Data", EncodeValue("Data", text, RegistryValueKind.String), "SetValue",
+                checkExpected: true, expected: expected);
+        }
+
+        // Preserve descriptive data on existing blocks. Each changed value keeps its own history.
+        public void SetExtensionBlocked(string machinePath, string userPath, string name, bool blocked)
+        {
+            lock(Gate)
+            {
+                name = CheckValueName(name);
+                string Apply(string path)
+                {
+                    using var key = Open(path);
+                    Value before = ReadSingleValue(key, name);
+                    if(blocked == (before != null)) return null;
+                    Value after = blocked ? EncodeValue(name, "", RegistryValueKind.String) : null;
+                    return ChangeValue(path, name, after, blocked ? "SetValue" : "DeleteValue",
+                        checkExpected: key != null, expected: before, requireNewKey: key == null);
+                }
+
+                string first = Apply(machinePath);
+                try { Apply(userPath); }
+                catch(Exception error)
+                {
+                    if(first != null)
+                    {
+                        try { RestoreValue(first); }
+                        catch(Exception recoveryError)
+                        {
+                            throw new IOException("扩展禁用状态未能全部恢复，请核对两处注册表值及历史记录。\r\n" +
+                                error.Message + "\r\n" + recoveryError.Message, new AggregateException(error, recoveryError));
+                        }
+                    }
+                    if(error is RegistryOperationException failed)
+                        throw new RegistryOperationException("用户级禁用值可能已部分写入或删除，请核对该路径及历史记录。\r\n" +
+                            userPath + "\r\n" + failed.Message, failed.BackupPath, failed);
+                    throw;
+                }
+            }
+        }
+
         /// <summary>Restores only the recorded value, refusing changes made after the saved operation.</summary>
         public string RestoreValue(string backupFile)
         {

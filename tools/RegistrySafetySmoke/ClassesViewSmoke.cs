@@ -7,9 +7,9 @@ internal static class ClassesViewSmoke
     private static string ClassName(string id) => "ContextMenuX.Tests.Class-" + Guid.ParseExact(id, "N").ToString("N");
     internal static string UserRoot(string id) => @"HKEY_CURRENT_USER\Software\Classes\" + ClassName(id);
 
-    internal static void Run(string id, string output, Action<bool, string> check)
+    internal static void Run(string id, string output, RegistryView view, Action<bool, string> report)
     {
-        const RegistryView view = RegistryView.Registry64;
+        void Check(bool result, string message) => report(result, $"{view}: {message}");
         using var user = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, view);
         using var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, view);
         using var merged = RegistryKey.OpenBaseKey(RegistryHive.ClassesRoot, view);
@@ -18,7 +18,7 @@ internal static class ClassesViewSmoke
         if(Exists(user, relative) || Exists(machine, relative) || Exists(merged, name))
             throw new IOException("Test class already exists.");
 
-        var ops = new RegistryTreeOperations(Path.Combine(output, "classes-view-backups"), view);
+        var ops = new RegistryTreeOperations(Path.Combine(output, view + "-classes-backups"), view);
         string logical = @"HKEY_CLASSES_ROOT\" + name;
         string verb = @"\shell\FixtureVerb", disabled = @"\shell\-FixtureVerb";
         string physical = UserRoot(id) + verb;
@@ -29,48 +29,55 @@ internal static class ClassesViewSmoke
             string created = ops.CreateTree(logical + verb, RegistryTreeOperations.CreateMenuPlan("Fixture menu", command, false));
             var info = RegistryTreeOperations.InspectBackup(created);
             using(var key = merged.OpenSubKey(name + verb + @"\command"))
-                check(info.Source == physical && info.View == view && (string?)key?.GetValue("") == command && !Exists(machine, relative),
-                    "HKCR creation resolves to the 64-bit user Classes tree and is visible through the merged view");
+                Check(info.Source == physical && info.View == view && (string?)key?.GetValue("") == command && !Exists(machine, relative),
+                    "HKCR creation resolves to user Classes and is visible through the requested merged view");
 
             string edited = ops.SetValue(logical + verb, "MUIVerb", "Edited menu");
-            check(RegistryTreeOperations.InspectBackup(edited).Source == physical && (string?)Registry.GetValue(physical, "MUIVerb", null) == "Edited menu",
-                "HKCR value edit records the physical user Classes location");
+            using(var key = user.OpenSubKey(relative + verb))
+                Check(RegistryTreeOperations.InspectBackup(edited).Source == physical && (string?)key?.GetValue("MUIVerb") == "Edited menu",
+                    "HKCR value edit records the physical user Classes location");
             try { ops.UndoCreation(created); throw new InvalidOperationException("Expected creation conflict."); }
             catch(IOException) { }
-            check(Exists(merged, name + verb), "HKCR creation undo preserves a menu edited after creation");
+            Check(Exists(merged, name + verb), "HKCR creation undo preserves a menu edited after creation");
             ops.RestoreValue(edited);
-
-            var itemType = typeof(RegistryTreeOperations).Assembly.GetType("ContextMenuX.Controls.ShellItem", true)!;
-            using(var item = (Control)Activator.CreateInstance(itemType, logical + verb)!)
+            if(view == RegistryView.Registry32)
             {
+                using var key = user.OpenSubKey(relative + verb);
+                Check((string?)key?.GetValue("MUIVerb") == "Fixture menu", "restore applies to the Registry32 handle");
+            }
+
+            if(view == RegistryView.Registry64)
+            {
+                var itemType = typeof(RegistryTreeOperations).Assembly.GetType("ContextMenuX.Controls.ShellItem", true)!;
+                using var item = (Control)Activator.CreateInstance(itemType, logical + verb)!;
                 var visible = itemType.GetProperty("ItemVisible")!;
                 visible.SetValue(item, false);
-                check(visible.GetValue(item) is false && Registry.GetValue(physical, "LegacyDisable", null) != null,
+                Check(visible.GetValue(item) is false && Registry.GetValue(physical, "LegacyDisable", null) != null,
                     "actual ShellItem disable writes the visibility flag through HKCR to user Classes");
                 visible.SetValue(item, true);
-                check(visible.GetValue(item) is true && Registry.GetValue(physical, "LegacyDisable", null) == null,
+                Check(visible.GetValue(item) is true && Registry.GetValue(physical, "LegacyDisable", null) == null,
                     "actual ShellItem re-enable clears the visibility flag through HKCR");
             }
 
             string moved = ops.Move(logical + verb, logical + disabled);
-            check(!Exists(merged, name + verb) && Exists(merged, name + disabled) && RegistryTreeOperations.InspectBackup(moved).Source == physical,
+            Check(!Exists(merged, name + verb) && Exists(merged, name + disabled) && RegistryTreeOperations.InspectBackup(moved).Source == physical,
                 "HKCR tree move records its physical source");
             ops.Move(logical + disabled, logical + verb);
             using(var key = merged.OpenSubKey(name + verb + @"\command"))
-                check(!Exists(merged, name + disabled) && (string?)key?.GetValue("") == command, "HKCR move back preserves the original command");
+                Check(!Exists(merged, name + disabled) && (string?)key?.GetValue("") == command, "HKCR move back preserves the original command");
 
             string deleted = ops.Delete(logical + verb, true);
-            check(!Exists(merged, name + verb) && RegistryTreeOperations.InspectBackup(deleted).Source == physical,
+            Check(!Exists(merged, name + verb) && RegistryTreeOperations.InspectBackup(deleted).Source == physical,
                 "HKCR deletion removes the fixture verb and preserves a physical restore record");
             ops.RestoreData(deleted, physical);
             using(var key = merged.OpenSubKey(name + verb + @"\command"))
-                check((string?)key?.GetValue("") == command && !Exists(machine, relative), "restore to user Classes is visible through HKCR without a machine registration");
+                Check((string?)key?.GetValue("") == command && !Exists(machine, relative), "restore to user Classes is visible through HKCR without a machine registration");
 
             string another = ops.CreateTree(logical + @"\shell\UndoVerb", RegistryTreeOperations.CreateMenuPlan("Undo", command, false));
             ops.UndoCreation(another);
-            check(!Exists(merged, name + @"\shell\UndoVerb") && Exists(merged, name + verb), "HKCR creation undo removes only its verified verb");
+            Check(!Exists(merged, name + @"\shell\UndoVerb") && Exists(merged, name + verb), "HKCR creation undo removes only its verified verb");
         }
         finally { user.DeleteSubKeyTree(relative, false); }
-        check(!Exists(user, relative) && !Exists(merged, name) && !Exists(machine, relative), "temporary class is absent in user, machine and merged views after cleanup");
+        Check(!Exists(user, relative) && !Exists(merged, name) && !Exists(machine, relative), "temporary class is absent in user, machine and merged views after cleanup");
     }
 }

@@ -16,7 +16,7 @@ namespace ContextMenuX.Controls
             if(GuidEx.TryParse(value, out Guid guid))
             {
                 this.Guid = guid;
-                this.Image = GuidInfo.GetImage(guid);
+                this.SetOwnedImage(GuidInfo.CloneImage(guid));
                 this.ItemFilePath = GuidInfo.GetFilePath(Guid);
             }
             else
@@ -92,7 +92,8 @@ namespace ContextMenuX.Controls
         public void DeleteMe()
         {
             if(AppMessageBox.Show(AppString.Message.ConfirmDelete, MessageBoxButtons.YesNo) != DialogResult.Yes) return;
-            Array.ForEach(GuidBlockedList.BlockedPaths, path => RegistryEx.DeleteValue(path, this.Value));
+            try { RegistryEx.SetExtensionBlocked(GuidBlockedList.BlockedPaths, Value, false); }
+            catch(Exception error) { AppMessageBox.Show(error.Message); return; }
             if(!this.Guid.Equals(Guid.Empty)) ExplorerRestarter.Show();
             int index = this.Parent.Controls.GetChildIndex(this);
             index -= (index < this.Parent.Controls.Count - 1) ? 0 : 1;

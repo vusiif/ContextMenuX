@@ -10,9 +10,9 @@ namespace ContextMenuX.Controls
 {
     sealed class OpenWithList : MyList
     {
-        public void LoadItems()
+        internal IEnumerable<object> LoadSteps()
         {
-            this.LoadOpenWithItems();
+            foreach(var step in LoadOpenWithItems()) yield return step;
             this.SortItemByText();
             this.AddNewItem();
             VisibleRegRuleItem storeItem = new VisibleRegRuleItem(VisibleRegRuleItem.UseStoreOpenWith)
@@ -23,14 +23,15 @@ namespace ContextMenuX.Controls
             this.InsertItem(storeItem, 1);
         }
 
-        private void LoadOpenWithItems()
+        private IEnumerable<object> LoadOpenWithItems()
         {
-            using(RegistryKey root = Registry.ClassesRoot)
+            using(RegistryKey root = RegistryKey.OpenBaseKey(RegistryHive.ClassesRoot, RegistryView.Default))
             using(RegistryKey appKey = root.OpenSubKey("Applications"))
             {
-                if(appKey == null) return;
+                if(appKey == null) yield break;
                 foreach(string appName in appKey.GetSubKeyNames())
                 {
+                    yield return null;
                     if(!appName.Contains('.')) continue;//需要为有扩展名的文件名
                     using(RegistryKey shellKey = appKey.OpenSubKey($@"{appName}\shell"))
                     {
@@ -42,7 +43,7 @@ namespace ContextMenuX.Controls
                         string keyName = names.Find(name =>
                         {
                             using(RegistryKey cmdKey = shellKey.OpenSubKey(name))
-                                return cmdKey.GetValue("NeverDefault") == null;
+                                return cmdKey != null && cmdKey.GetValue("NeverDefault") == null;
                         });
                         if(keyName == null) continue;
 

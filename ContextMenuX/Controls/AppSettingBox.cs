@@ -14,7 +14,9 @@ namespace ContextMenuX.Controls
         {
             this.SuspendLayout();
             this.Font = SystemFonts.MenuFont;
-            this.Font = new Font(this.Font.FontFamily, this.Font.Size + 1F);
+            var pageFont = new Font(this.Font.FontFamily, this.Font.Size + 1F);
+            this.Font = pageFont;
+            Disposed += (_, _) => pageFont.Dispose();
             mliConfigDir.AddCtrs(new Control[] { cmbConfigDir, btnConfigDir });
             mliBackup.AddCtrs(new Control[] { chkBackup, btnHistory, btnBackupDir });
             mliUpdate.AddCtrs(new Control[] { cmbUpdate, btnUpdate });

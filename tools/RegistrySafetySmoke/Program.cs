@@ -8,6 +8,7 @@ using System.Windows.Forms;
 internal static class Program
 {
     private static readonly string Id = Guid.NewGuid().ToString("N");
+    private static readonly string ClassesView32Id = Guid.NewGuid().ToString("N");
     private static readonly string RelativeRoot = @"Software\ContextMenuX.Tests\RegistrySafety-" + Id;
     private static readonly string Root = @"HKEY_CURRENT_USER\" + RelativeRoot;
     private static int passed;
@@ -15,7 +16,19 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
-        string output = Path.GetFullPath(args.Length > 0 ? args[0] : Path.Combine(AppContext.BaseDirectory, "results"));
+        bool classesView = false;
+        string? requestedOutput = null;
+        foreach(string argument in args)
+        {
+            if(argument == "--classes-view") classesView = true;
+            else if(requestedOutput == null && !argument.StartsWith("--", StringComparison.Ordinal)) requestedOutput = argument;
+            else
+            {
+                Console.Error.WriteLine("Usage: RegistrySafetySmoke [output-directory] [--classes-view]");
+                return 2;
+            }
+        }
+        string output = Path.GetFullPath(requestedOutput ?? Path.Combine(AppContext.BaseDirectory, "results"));
         Directory.CreateDirectory(output);
         Environment.SetEnvironmentVariable("APPDATA", Path.Combine(output, "profile"));
         bool ownsRoot = false;
@@ -123,20 +136,25 @@ internal static class Program
             RegistrationSafetySmoke.Run(Root, output, Check);
             LegacyMenuSafetySmoke.Run(Root, output, Check);
             ShellNewConfigSmoke.Run(Root, Check);
+            ShellNewSortingSmoke.Run(Root, output, Check);
+            GuidBlockSmoke.Run(Root, output, Check);
             EnhanceTreeSmoke.Run(Root, output, Check);
             ShellExtensionSmoke.Run(Root, output, Check);
             CheckDisplayRefreshDoesNotWrite();
-            bool classesView = args.Skip(1).Contains("--classes-view", StringComparer.Ordinal);
-            if(classesView) ClassesViewSmoke.Run(Id, output, Check);
+            if(classesView)
+            {
+                ClassesViewSmoke.Run(Id, output, RegistryView.Registry64, Check);
+                ClassesViewSmoke.Run(ClassesView32Id, output, RegistryView.Registry32, Check);
+            }
 
-            File.WriteAllText(Path.Combine(output, "result.json"), JsonSerializer.Serialize(new { Success = true, Passed = passed, TestRoot = Root, ClassesViewTestRoot = classesView ? ClassesViewSmoke.UserRoot(Id) : null, BackupDirectory = operations.BackupDirectory }, new JsonSerializerOptions { WriteIndented = true }));
+            SaveResult(output, classesView, true, null, operations.BackupDirectory);
             Console.WriteLine($"Registry safety checks passed: {passed}. Registry writes were limited to dedicated HKCU fixtures.");
             return 0;
         }
         catch(Exception exception)
         {
             Console.Error.WriteLine(exception);
-            File.WriteAllText(Path.Combine(output, "result.json"), JsonSerializer.Serialize(new { Success = false, Passed = passed, Error = exception.ToString(), TestRoot = Root }));
+            SaveResult(output, classesView, false, exception.ToString(), null);
             return 1;
         }
         finally
@@ -145,6 +163,21 @@ internal static class Program
             if(ownsRoot && Guid.TryParseExact(Id, "N", out _) && RelativeRoot == @"Software\ContextMenuX.Tests\RegistrySafety-" + Id)
                 Registry.CurrentUser.DeleteSubKeyTree(RelativeRoot, false);
         }
+    }
+
+    private static void SaveResult(string output, bool classesView, bool success, string? error, string? backupDirectory)
+    {
+        var result = new
+        {
+            Success = success,
+            Passed = passed,
+            TestRoot = Root,
+            ClassesViewTestRoot = classesView ? ClassesViewSmoke.UserRoot(Id) : null,
+            ClassesView32TestRoot = classesView ? ClassesViewSmoke.UserRoot(ClassesView32Id) : null,
+            BackupDirectory = backupDirectory,
+            Error = error
+        };
+        File.WriteAllText(Path.Combine(output, "result.json"), JsonSerializer.Serialize(result, new JsonSerializerOptions { WriteIndented = true }));
     }
 
     private static void Seed(string path)

@@ -149,17 +149,9 @@ namespace ContextMenuX.Methods
                 }
                 lines.Add("");
             }
-            Directory.CreateDirectory(Path.GetDirectoryName(filePath));
-            FileAttributes attributes = FileAttributes.Normal;
-            Encoding encoding = Encoding.Unicode;
-            if(File.Exists(filePath))
-            {
-                encoding = EncodingType.GetType(filePath);
-                attributes = File.GetAttributes(filePath);
-                File.SetAttributes(filePath, FileAttributes.Normal);
-            }
-            File.WriteAllLines(filePath, lines.ToArray(), encoding);
-            File.SetAttributes(filePath, attributes);
+            string path = Path.GetFullPath(filePath);
+            lock(IniFileStorage.WriteGate)
+                IniFileStorage.Read(path).Save(lines);
         }
     }
 }

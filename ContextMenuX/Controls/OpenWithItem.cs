@@ -29,7 +29,7 @@ namespace ContextMenuX.Controls
                 regPath = value;
                 this.ItemFilePath = ObjectPath.ExtractFilePath(ItemCommand);
                 this.Text = this.ItemText;
-                this.Image = this.ItemIcon.ToBitmap();
+                this.SetOwnedIcon(ItemIcon, AppImage.NotFound);
             }
         }
         public string ValueName => null;

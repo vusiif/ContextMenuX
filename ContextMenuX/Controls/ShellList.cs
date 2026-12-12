@@ -173,6 +173,11 @@ namespace ContextMenuX.Controls
 
         public void LoadItems()
         {
+            foreach(var step in LoadSteps()) { }
+        }
+
+        internal IEnumerable<object> LoadSteps()
+        {
             string scenePath = null;
             switch(Scene)
             {
@@ -186,7 +191,7 @@ namespace ContextMenuX.Controls
                     scenePath = MENUPATH_BACKGROUND; break;
                 case Scenes.Desktop:
                     //Vista系统没有这一项
-                    if(WinOsVersion.Current == WinOsVersion.Vista) return;
+                    if(WinOsVersion.Current == WinOsVersion.Vista) yield break;
                     scenePath = MENUPATH_DESKTOP; break;
                 case Scenes.Drive:
                     scenePath = MENUPATH_DRIVE; break;
@@ -198,13 +203,13 @@ namespace ContextMenuX.Controls
                     scenePath = MENUPATH_RECYCLEBIN; break;
                 case Scenes.Library:
                     //Vista系统没有这一项
-                    if(WinOsVersion.Current == WinOsVersion.Vista) return;
+                    if(WinOsVersion.Current == WinOsVersion.Vista) yield break;
                     scenePath = MENUPATH_LIBRARY; break;
                 case Scenes.LnkFile:
                     scenePath = GetOpenModePath(".lnk"); break;
                 case Scenes.UwpLnk:
                     //Win8之前没有Uwp
-                    if(WinOsVersion.Current < WinOsVersion.Win8) return;
+                    if(WinOsVersion.Current < WinOsVersion.Win8) yield break;
                     scenePath = MENUPATH_UWPLNK; break;
                 case Scenes.ExeFile:
                     scenePath = GetSysAssExtPath(".exe"); break;
@@ -223,29 +228,29 @@ namespace ContextMenuX.Controls
                 case Scenes.MenuAnalysis:
                     this.AddItem(new SelectItem(Scene));
                     this.LoadAnalysisItems();
-                    return;
+                    yield break;
                 case Scenes.CustomRegPath:
                     scenePath = CurrentCustomRegPath; break;
                 case Scenes.CommandStore:
                     //Vista系统没有这一项
-                    if(WinOsVersion.Current == WinOsVersion.Vista) return;
+                    if(WinOsVersion.Current == WinOsVersion.Vista) yield break;
                     this.AddNewItem(RegistryEx.GetParentPath(ShellItem.CommandStorePath));
-                    this.LoadStoreItems();
-                    return;
+                    foreach(var step in LoadStoreItems()) yield return step;
+                    yield break;
                 case Scenes.DragDrop:
                     this.AddItem(new SelectItem(Scene));
                     this.AddNewItem(MENUPATH_FOLDER);
-                    this.LoadShellExItems(GetShellExPath(MENUPATH_FOLDER));
-                    this.LoadShellExItems(GetShellExPath(MENUPATH_DIRECTORY));
-                    this.LoadShellExItems(GetShellExPath(MENUPATH_DRIVE));
-                    this.LoadShellExItems(GetShellExPath(MENUPATH_ALLOBJECTS));
-                    return;
+                    foreach(var step in LoadShellExItems(GetShellExPath(MENUPATH_FOLDER))) yield return step;
+                    foreach(var step in LoadShellExItems(GetShellExPath(MENUPATH_DIRECTORY))) yield return step;
+                    foreach(var step in LoadShellExItems(GetShellExPath(MENUPATH_DRIVE))) yield return step;
+                    foreach(var step in LoadShellExItems(GetShellExPath(MENUPATH_ALLOBJECTS))) yield return step;
+                    yield break;
             }
             this.AddNewItem(scenePath);
-            this.LoadItems(scenePath);
+            foreach(var step in LoadItems(scenePath)) yield return step;
             if(WinOsVersion.Current >= WinOsVersion.Win10)
             {
-                this.LoadUwpModeItem();
+                foreach(var step in LoadUwpModeItem()) yield return step;
             }
             switch(Scene)
             {
@@ -259,11 +264,11 @@ namespace ContextMenuX.Controls
                     this.AddItem(new VisibleRegRuleItem(VisibleRegRuleItem.RecycleBinProperties));
                     break;
                 case Scenes.Library:
-                    this.LoadItems(MENUPATH_LIBRARY_BACKGROUND);
-                    this.LoadItems(MENUPATH_LIBRARY_USER);
+                    foreach(var step in LoadItems(MENUPATH_LIBRARY_BACKGROUND)) yield return step;
+                    foreach(var step in LoadItems(MENUPATH_LIBRARY_USER)) yield return step;
                     break;
                 case Scenes.ExeFile:
-                    this.LoadItems(GetOpenModePath(".exe"));
+                    foreach(var step in LoadItems(GetOpenModePath(".exe"))) yield return step;
                     break;
                 case Scenes.CustomExtension:
                 case Scenes.PerceivedType:
@@ -272,38 +277,39 @@ namespace ContextMenuX.Controls
                     this.InsertItem(new SelectItem(Scene), 0);
                     if(Scene == Scenes.CustomExtension && CurrentExtension != null)
                     {
-                        this.LoadItems(GetOpenModePath(CurrentExtension));
+                        foreach(var step in LoadItems(GetOpenModePath(CurrentExtension))) yield return step;
                         this.InsertItem(new SelectItem(Scenes.CustomExtensionPerceivedType), 1);
                     }
                     break;
             }
         }
 
-        private void LoadItems(string scenePath)
+        private IEnumerable<object> LoadItems(string scenePath)
         {
-            if(scenePath == null) return;
-            this.LoadShellItems(GetShellPath(scenePath));
-            this.LoadShellExItems(GetShellExPath(scenePath));
+            if(scenePath == null) yield break;
+            foreach(var step in LoadShellItems(GetShellPath(scenePath))) yield return step;
+            foreach(var step in LoadShellExItems(GetShellExPath(scenePath))) yield return step;
         }
 
-        private void LoadShellItems(string shellPath)
+        private IEnumerable<object> LoadShellItems(string shellPath)
         {
             using(RegistryKey shellKey = RegistryEx.GetRegistryKey(shellPath))
             {
-                if(shellKey == null) return;
+                if(shellKey == null) yield break;
                 foreach(string keyName in shellKey.GetSubKeyNames())
                 {
+                    yield return null;
                     this.AddItem(new ShellItem($@"{shellPath}\{keyName}"));
                 }
             }
         }
 
-        private void LoadShellExItems(string shellExPath)
+        private IEnumerable<object> LoadShellExItems(string shellExPath)
         {
             List<string> names = new List<string>();
             using(RegistryKey shellExKey = RegistryEx.GetRegistryKey(shellExPath))
             {
-                if(shellExKey == null) return;
+                if(shellExKey == null) yield break;
                 bool isDragDrop = Scene == Scenes.DragDrop;
                 Dictionary<string, Guid> dic = ShellExItem.GetPathAndGuids(shellExPath, isDragDrop);
                 FoldGroupItem groupItem = null;
@@ -317,6 +323,7 @@ namespace ContextMenuX.Controls
                     string keyName = RegistryEx.GetKeyName(path);
                     if(!names.Contains(keyName))
                     {
+                        yield return null;
                         ShellExItem item = new ShellExItem(dic[path], path);
                         if(groupItem != null)
                         {
@@ -543,19 +550,21 @@ namespace ContextMenuX.Controls
             }
         }
 
-        private void LoadStoreItems()
+        private IEnumerable<object> LoadStoreItems()
         {
             using(RegistryKey shellKey = RegistryEx.GetRegistryKey(ShellItem.CommandStorePath))
             {
+                if(shellKey == null) yield break;
                 foreach(string itemName in shellKey.GetSubKeyNames())
                 {
                     if(AppConfig.HideSysStoreItems && itemName.StartsWith("Windows.", StringComparison.OrdinalIgnoreCase)) continue;
+                    yield return null;
                     this.AddItem(new StoreShellItem($@"{ShellItem.CommandStorePath}\{itemName}", true, false));
                 }
             }
         }
 
-        private void LoadUwpModeItem()
+        private IEnumerable<object> LoadUwpModeItem()
         {
             foreach(XmlDocument doc in XmlDicHelper.UwpModeItemsDic)
             {
@@ -574,6 +583,7 @@ namespace ContextMenuX.Controls
                                     if(ctr is UwpModeItem item && item.Guid == guid) { isAdded = true; break; }
                                 }
                                 if(isAdded) continue;
+                                yield return null;
                                 if(GuidInfo.GetFilePath(guid) == null) continue;
                                 string uwpName = GuidInfo.GetUwpName(guid);
                                 this.AddItem(new UwpModeItem(uwpName, guid));
@@ -708,8 +718,7 @@ namespace ContextMenuX.Controls
                 switch(Scene)
                 {
                     case Scenes.CustomExtensionPerceivedType:
-                        using(Icon icon = ResourceIcon.GetExtensionIcon(CurrentExtension))
-                            this.Image = icon?.ToBitmap();
+                        SetOwnedIcon(ResourceIcon.GetExtensionIcon(CurrentExtension));
                         break;
                 }
                 if(this.Image == null) this.Image = AppImage.Custom;
@@ -860,6 +869,11 @@ namespace ContextMenuX.Controls
             private void RefreshList()
             {
                 ShellList list = (ShellList)this.Parent;
+                if(list.FindForm() is MainForm form)
+                {
+                    form.ReloadCurrentPage();
+                    return;
+                }
                 list.ClearItems();
                 list.LoadItems();
             }
@@ -907,7 +921,7 @@ namespace ContextMenuX.Controls
                         break;
                     case Scenes.ExeFile:
                         txts = new[] { AppString.ToolBar.Type, AppString.SideBar.ExeFile };
-                        using(Icon icon = ResourceIcon.GetExtensionIcon(TargetPath)) image = icon.ToBitmap();
+                        SetOwnedIcon(ResourceIcon.GetExtensionIcon(TargetPath), AppImage.NotFound);
                         index1 = 1;
                         index2 = 2;
                         break;
@@ -919,7 +933,7 @@ namespace ContextMenuX.Controls
                         break;
                     case Scenes.CustomExtension:
                         txts = new[] { AppString.ToolBar.Type, AppString.SideBar.CustomExtension, Extension };
-                        using(Icon icon = ResourceIcon.GetExtensionIcon(Extension)) image = icon.ToBitmap();
+                        SetOwnedIcon(ResourceIcon.GetExtensionIcon(Extension), AppImage.NotFound);
                         index1 = 1;
                         index2 = 4;
                         break;
@@ -937,7 +951,7 @@ namespace ContextMenuX.Controls
                         break;
                 }
                 this.Text = "[ " + string.Join(" ]  ▶  [ ", txts) + " ]";
-                this.Image = image;
+                if(image != null) this.Image = image;
                 void SwitchTab()
                 {
                     switch(scene)

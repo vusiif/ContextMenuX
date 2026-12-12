@@ -44,8 +44,7 @@ namespace ContextMenuX.Controls
             {
                 regPath = value;
                 this.Text = this.ItemText;
-                this.Image = this.ItemIcon.ToBitmap();
-                if(!HasIcon) this.Image = Image.ToTransparent();
+                RefreshIcon();
                 BtnSubItems.Visible = IsMultiItem;
             }
         }
@@ -285,7 +284,7 @@ namespace ContextMenuX.Controls
             {
                 if(!TryProtectOpenItem()) return;
                 RegistryEx.SetValue(CommandPath, "", value);
-                if(!this.HasIcon) this.Image = this.ItemIcon.ToBitmap().ToTransparent();
+                if(!this.HasIcon) RefreshIcon();
             }
         }
 
@@ -430,11 +429,24 @@ namespace ContextMenuX.Controls
             this.AddCtr(BtnSubItems);
         }
 
+        private void RefreshIcon()
+        {
+            if(HasIcon)
+            {
+                SetOwnedIcon(ItemIcon, AppImage.NotFound);
+                return;
+            }
+
+            using Icon icon = ItemIcon;
+            using Bitmap bitmap = icon?.ToBitmap();
+            SetOwnedImage((bitmap ?? AppImage.NotFound)?.ToTransparent());
+        }
+
         private void DeleteIcon()
         {
             this.IconLocation = null;
             this.HasLUAShield = false;
-            this.Image = this.Image.ToTransparent();
+            RefreshIcon();
         }
 
         private void UseShieldIcon()
@@ -450,7 +462,7 @@ namespace ContextMenuX.Controls
                 }
                 else
                 {
-                    this.Image = this.Image.ToTransparent();
+                    RefreshIcon();
                 }
             }
         }
@@ -522,7 +534,8 @@ namespace ContextMenuX.Controls
             using(ShellSubMenuDialog dlg = new ShellSubMenuDialog())
             {
                 dlg.Text = AppString.Dialog.EditSubItems.Replace("%s", this.Text);
-                dlg.Icon = ResourceIcon.GetIcon(IconPath, IconIndex);
+                using Icon icon = ResourceIcon.GetIcon(IconPath, IconIndex);
+                dlg.Icon = icon;
                 dlg.ParentPath = this.RegPath;
                 dlg.ShowDialog();
             }

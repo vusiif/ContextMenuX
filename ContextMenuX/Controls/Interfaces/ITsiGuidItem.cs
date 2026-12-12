@@ -45,22 +45,11 @@ namespace ContextMenuX.Controls.Interfaces
 
         private void BlockGuid()
         {
-            foreach(string path in GuidBlockedList.BlockedPaths)
-            {
-                if(TsiBlockGuid.Checked)
-                {
-                    RegistryEx.DeleteValue(path, Item.Guid.ToString("B"));
-                }
-                else
-                {
-                    if(Item.Guid.Equals(ShellExItem.LnkOpenGuid) && AppConfig.ProtectOpenItem)
-                    {
-                        if(AppMessageBox.Show(AppString.Message.PromptIsOpenItem,
-                            MessageBoxButtons.YesNo) != DialogResult.Yes) return;
-                    }
-                    RegistryEx.SetValue(path, Item.Guid.ToString("B"), string.Empty);
-                }
-            }
+            bool blocked = !TsiBlockGuid.Checked;
+            if(blocked && Item.Guid.Equals(ShellExItem.LnkOpenGuid) && AppConfig.ProtectOpenItem &&
+                AppMessageBox.Show(AppString.Message.PromptIsOpenItem, MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+            try { RegistryEx.SetExtensionBlocked(GuidBlockedList.BlockedPaths, Item.Guid.ToString("B"), blocked); }
+            catch(Exception error) { AppMessageBox.Show(error.Message); return; }
             ExplorerRestarter.Show();
         }
 
@@ -69,7 +58,8 @@ namespace ContextMenuX.Controls.Interfaces
             using(AddGuidDicDialog dlg = new AddGuidDicDialog())
             {
                 dlg.ItemText = GuidInfo.GetText(Item.Guid);
-                dlg.ItemIcon = GuidInfo.GetImage(Item.Guid);
+                using Image preview = GuidInfo.CloneImage(Item.Guid);
+                dlg.ItemIcon = preview;
                 var location = GuidInfo.GetIconLocation(Item.Guid);
                 dlg.ItemIconPath = location.IconPath;
                 dlg.ItemIconIndex = location.IconIndex;
@@ -87,7 +77,7 @@ namespace ContextMenuX.Controls.Interfaces
                         writer.DeleteSection(section);
                         GuidInfo.RemoveDic(Item.Guid);
                         listItem.Text = Item.ItemText;
-                        listItem.Image = GuidInfo.GetImage(Item.Guid);
+                        listItem.SetOwnedImage(GuidInfo.CloneImage(Item.Guid));
                     }
                     return;
                 }
@@ -108,7 +98,7 @@ namespace ContextMenuX.Controls.Interfaces
                     writer.SetValue(section, "Text", dlg.ItemText);
                     writer.SetValue(section, "Icon", dlg.ItemIconLocation);
                     listItem.Text = dlg.ItemText;
-                    listItem.Image = dlg.ItemIcon;
+                    listItem.SetOwnedImage(GuidInfo.CloneImage(Item.Guid));
                 }
             }
         }
@@ -167,7 +157,6 @@ namespace ContextMenuX.Controls.Interfaces
                     if(flag)
                     {
                         this.ItemText = frm.ItemText;
-                        this.ItemIcon = frm.ItemIcon;
                         this.ItemIconPath = frm.ItemIconPath;
                         this.ItemIconIndex = frm.ItemIconIndex;
                     }
@@ -265,6 +254,19 @@ namespace ContextMenuX.Controls.Interfaces
                     btnDelete.Click += (sender, e) => this.IsDelete = true;
                 }
 
+                private Image selectedImage;
+
+                protected override void Dispose(bool disposing)
+                {
+                    if(disposing)
+                    {
+                        picIcon.Image = null;
+                        selectedImage?.Dispose();
+                        selectedImage = null;
+                    }
+                    base.Dispose(disposing);
+                }
+
                 private void SelectIcon()
                 {
                     using(IconDialog dlg = new IconDialog())
@@ -277,6 +279,8 @@ namespace ContextMenuX.Controls.Interfaces
                             Image image = icon?.ToBitmap();
                             if(image == null) return;
                             picIcon.Image = image;
+                            selectedImage?.Dispose();
+                            selectedImage = image;
                             this.ItemIconPath = dlg.IconPath;
                             this.ItemIconIndex = dlg.IconIndex;
                         }

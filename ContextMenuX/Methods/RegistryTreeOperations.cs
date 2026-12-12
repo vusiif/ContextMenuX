@@ -387,7 +387,7 @@ namespace ContextMenuX.Methods
             using(var root = RegistryKey.OpenBaseKey(parsed.Hive, View)) return root.OpenSubKey(parsed.SubPath, writable);
         }
 
-        private RegistryKey CreateNew(string path)
+        protected virtual RegistryKey CreateNew(string path)
         {
             var parsed = Parse(path);
             using(var root = RegistryKey.OpenBaseKey(parsed.Hive, View))

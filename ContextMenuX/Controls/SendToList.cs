@@ -61,15 +61,17 @@ namespace ContextMenuX.Controls
         {
             MyListItem item = new MyListItem
             {
-                Text = Path.GetFileNameWithoutExtension(SendToPath),
-                Image = ResourceIcon.GetFolderIcon(SendToPath).ToBitmap()
+                Text = Path.GetFileNameWithoutExtension(SendToPath)
             };
+            item.SetOwnedIcon(ResourceIcon.GetFolderIcon(SendToPath), AppImage.Folder);
             PictureButton btnPath = new PictureButton(AppImage.Open);
             ToolTipBox.SetToolTip(btnPath, AppString.Menu.FileLocation);
             btnPath.MouseDown += (sender, e) => ExternalProgram.OpenDirectory(SendToPath);
             item.AddCtr(btnPath);
             this.InsertItem(item, 1);
-            item.ContextMenuStrip = new ContextMenuStrip();
+            var menu = new ContextMenuStrip();
+            item.ContextMenuStrip = menu;
+            item.Disposed += (_, _) => menu.Dispose();
             ToolStripMenuItem tsiRestoreDefault = new ToolStripMenuItem(AppString.Menu.RestoreDefault);
             item.ContextMenuStrip.Items.Add(tsiRestoreDefault);
             tsiRestoreDefault.Enabled = Directory.Exists(DefaultSendToPath);

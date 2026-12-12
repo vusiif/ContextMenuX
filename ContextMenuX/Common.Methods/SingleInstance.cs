@@ -20,14 +20,18 @@ namespace ContextMenuX.Methods
         /// <remarks>若正在运行激活窗口</remarks>
         public static bool IsRunning()
         {
-            using(Process current = Process.GetCurrentProcess())
+            using var current = Process.GetCurrentProcess();
+            string executable = current.MainModule?.FileName;
+            if(string.IsNullOrEmpty(executable)) return false;
+            Process[] candidates = Process.GetProcessesByName(current.ProcessName);
+            try
             {
-                foreach(Process process in Process.GetProcessesByName(current.ProcessName))
+                foreach(Process process in candidates)
                 {
-                    using(process)
+                    if(process.Id == current.Id) continue;
+                    try
                     {
-                        if(process.Id == current.Id) continue;
-                        if(process.MainModule.FileName == current.MainModule.FileName)
+                        if(string.Equals(process.MainModule?.FileName, executable, StringComparison.OrdinalIgnoreCase))
                         {
                             const int SW_RESTORE = 9;
                             ShowWindowAsync(process.MainWindowHandle, SW_RESTORE);
@@ -35,8 +39,17 @@ namespace ContextMenuX.Methods
                             return true;
                         }
                     }
+                    catch(Exception error) when(error is Win32Exception || error is InvalidOperationException)
+                    {
+                        // A process with the same name can belong to another user or exit during enumeration.
+                        Trace.WriteLine(error.Message);
+                    }
                 }
                 return false;
+            }
+            finally
+            {
+                foreach(Process process in candidates) process.Dispose();
             }
         }
 

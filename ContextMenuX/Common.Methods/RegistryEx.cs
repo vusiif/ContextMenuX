@@ -78,11 +78,18 @@ namespace ContextMenuX.Methods
         public static void CreateShellNew(string extensionPath, string openMode, byte[] data) =>
             Operations().CreateShellNew(extensionPath, openMode, data);
 
+        internal static void SetShellNewText(string regPath, string original, string text) =>
+            Operations().SetShellNewText(regPath, original, text);
+
         public static string CreateTree(string regPath, RegistryTreeOperations.Tree plan) => Operations().CreateTree(regPath, plan);
 
-        internal static string CreateTree(string regPath, RegistryTreeOperations.Tree plan, Func<string> prepareFiles) => Operations().CreateTree(regPath, plan, prepareFiles);
+        internal static string CreateTree(string regPath, RegistryTreeOperations.Tree plan, Func<string> prepareFiles, Action<string> restorePreparedFiles) =>
+            Operations().CreateTree(regPath, plan, prepareFiles, restorePreparedFiles);
 
         public static void CreateIEMenu(string iePath, string text, string script) => Operations().CreateIEMenu(iePath, text, script);
+
+        internal static void SetExtensionBlocked(string[] paths, string name, bool blocked) =>
+            Operations().SetExtensionBlocked(paths[0], paths[1], name, blocked);
 
         public static bool IsShellExtensionVisible(string path, Guid guid) => Operations().IsShellExtensionVisible(path, guid);
         public static void SetShellExtensionVisible(string path, string name, Guid guid, bool visible) => Operations().SetShellExtensionVisible(path, name, guid, visible);

@@ -28,7 +28,7 @@ namespace ContextMenuX.Controls
                 filePath = value;
                 this.ShellLink = new ShellLink(value);
                 this.Text = this.ItemText;
-                this.Image = this.ItemImage;
+                this.SetOwnedIcon(ItemIcon, AppImage.NotFound);
             }
         }
 
@@ -101,7 +101,6 @@ namespace ContextMenuX.Controls
         public ShellLink ShellLink { get; private set; }
         public string SearchText => $"{AppString.SideBar.WinX} {Text}";
         private string FileName => Path.GetFileName(FilePath);
-        private Image ItemImage => ItemIcon?.ToBitmap() ?? AppImage.NotFound;
 
         public VisibleCheckBox ChkVisible { get; set; }
         public MenuButton BtnShowMenu { get; set; }
@@ -146,7 +145,7 @@ namespace ContextMenuX.Controls
             {
                 if(TsiChangeCommand.ChangeCommand(ShellLink))
                 {
-                    Image = this.ItemImage;
+                    SetOwnedIcon(ItemIcon, AppImage.NotFound);
                     ExplorerRestarter.Show();
                 }
             };

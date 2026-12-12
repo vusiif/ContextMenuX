@@ -77,23 +77,39 @@ namespace ContextMenuX.Methods
                     : EncodeValue("Data", data, RegistryValueKind.Binary));
                 ValidateTree(tree);
                 bool needsAssociation = original == null || string.IsNullOrEmpty(Decode(original)?.ToString());
+                string association = null;
                 if(needsAssociation)
                 {
                     if(string.IsNullOrWhiteSpace(openMode)) throw new ArgumentException("扩展名缺少有效的关联类型。");
-                    ChangeValue(extensionPath, "", EncodeValue("", openMode, RegistryValueKind.String), "SetValue", false, true, original);
+                    association = ChangeValue(extensionPath, "", EncodeValue("", openMode, RegistryValueKind.String), "SetValue", false, true, original);
                 }
                 try { return CreateTree(path, tree); }
-                catch(Exception error) when(needsAssociation)
+                catch(Exception error) when(association != null)
                 {
-                    throw new IOException("新建项未完成；扩展名关联已单独记入操作历史，可能需要分别恢复。请核对历史和当前注册表。\r\n" + error.Message, error);
+                    bool restored = false;
+                    try
+                    {
+                        if(!Exists(path) && !Exists(extensionPath + @"\-ShellNew"))
+                        {
+                            RestoreValue(association);
+                            restored = true;
+                        }
+                    }
+                    catch(Exception recoveryError)
+                    {
+                        throw new IOException("新建项未完成，关联自动恢复失败。请核对单值记录：" + association +
+                            "\r\n" + recoveryError.Message, new AggregateException(error, recoveryError));
+                    }
+                    string message = restored ? "新建项未完成，已恢复原关联。" : "新建项可能已部分写入，请核对单值记录：" + association;
+                    throw new IOException(message + "\r\n" + error.Message, error);
                 }
             }
         }
 
         /// <summary>Creates an absent key from a checked plan. New HKCR menus explicitly use the current-user classes hive.</summary>
-        public string CreateTree(string path, Tree plan) => CreateTree(path, plan, null);
+        public string CreateTree(string path, Tree plan) => CreateTree(path, plan, null, null);
 
-        internal string CreateTree(string path, Tree plan, Func<string> prepareFiles)
+        internal string CreateTree(string path, Tree plan, Func<string> prepareFiles, Action<string> restorePreparedFiles)
         {
             lock(Gate)
             {
@@ -107,12 +123,17 @@ namespace ContextMenuX.Methods
                 string file = SaveBackup(new Backup { SchemaVersion = 3, SnapshotKind = "CreatedTree", Operation = "CreateTree",
                     Source = physical, LogicalSource = path, View = View, Tree = desired, KeyExistedBefore = false });
                 string relatedFiles = null;
+                bool registryWriteStarted = false;
                 try
                 {
                     if(Exists(path)) throw new IOException("新菜单目标在准备后被创建，未覆盖。");
                     relatedFiles = prepareFiles?.Invoke();
                     if(Exists(path)) throw new IOException("新菜单目标在文件准备后已存在，未覆盖。");
-                    using(var key = CreateNew(physical)) WriteTree(key, desired);
+                    using(var key = CreateNew(physical))
+                    {
+                        registryWriteStarted = true;
+                        WriteTree(key, desired);
+                    }
                     Tree actual = Capture(physical);
                     if(!SameData(desired, actual)) throw new IOException("新菜单数据校验失败。");
                     if(Parse(path).Hive == RegistryHive.ClassesRoot && ResolveSource(path) != physical)
@@ -121,8 +142,34 @@ namespace ContextMenuX.Methods
                     SaveState(file, "Completed", null);
                     return file;
                 }
-                catch(Exception error) { throw Failure(file, relatedFiles == null ? error
-                    : new IOException("关联文件快照需单独核对/恢复：" + relatedFiles + "\r\n" + error.Message, error)); }
+                catch(Exception error)
+                {
+                    // A failed preparation can capture unrelated edits in its final snapshot.
+                    // Keep that record for inspection, never use it to drive automatic recovery.
+                    string fileRecord = relatedFiles ?? (error as FileOperationException)?.BackupPath;
+                    if(fileRecord == null) throw Failure(file, error);
+
+                    string details = "关联文件快照需单独核对/恢复：" + fileRecord;
+                    Exception cause = error;
+                    if(!registryWriteStarted && restorePreparedFiles != null && relatedFiles != null &&
+                        FileOperations.Status(relatedFiles) == "Completed")
+                    {
+                        try
+                        {
+                            if(!Exists(path) && !Exists(physical))
+                            {
+                                restorePreparedFiles(relatedFiles);
+                                details = "注册表写入尚未开始，关联文件已恢复。文件快照：" + relatedFiles;
+                            }
+                        }
+                        catch(Exception restoreError)
+                        {
+                            details += "\r\n自动恢复未完成：" + restoreError.Message;
+                            cause = new AggregateException(error, restoreError);
+                        }
+                    }
+                    throw Failure(file, new IOException(details + "\r\n" + error.Message, cause));
+                }
             }
         }
 

@@ -284,18 +284,51 @@ namespace ContextMenuX.Controls
             flpControls.MouseClick += (sender, e) => this.OnMouseClick(e);
             flpControls.MouseEnter += (sender, e) => this.OnMouseEnter(e);
             flpControls.MouseDown += (sender, e) => this.OnMouseDown(e);
-            lblSeparator.SetEnabled(false);
-            lblText.SetEnabled(false);
             CenterControl(lblText);
             CenterControl(picImage);
             AddCtr(pnlScrollbar, 0);
             this.ResumeLayout();
         }
 
+        private Image ownedImage;
+
         public Image Image
         {
             get => picImage.Image;
-            set => picImage.Image = value;
+            set => SetRowImage(value, false);
+        }
+
+        internal void SetOwnedImage(Image value) => SetRowImage(value, true);
+
+        internal void SetOwnedIcon(Icon icon, Image fallback = null)
+        {
+            using(icon)
+            {
+                if(icon == null) Image = fallback;
+                else SetOwnedImage(icon.ToBitmap());
+            }
+        }
+
+        private void SetRowImage(Image value, bool takeOwnership)
+        {
+            if(ReferenceEquals(picImage.Image, value))
+            {
+                if(takeOwnership) ownedImage = value;
+                return;
+            }
+
+            Image previous = ownedImage;
+            picImage.Image = value;
+            ownedImage = takeOwnership ? value : null;
+            previous?.Dispose();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            Image image = disposing ? ownedImage : null;
+            if(disposing) ownedImage = null;
+            try { base.Dispose(disposing); }
+            finally { image?.Dispose(); }
         }
         public new string Text
         {
@@ -325,7 +358,23 @@ namespace ContextMenuX.Controls
             }
         }
 
-        private readonly Label lblText = new Label
+        // Let the row receive mouse input without forcing a native handle during construction.
+        private sealed class RowLabel : Label
+        {
+            protected override void WndProc(ref Message message)
+            {
+                const int hitTest = 0x0084;
+                const int transparent = -1;
+                if(message.Msg == hitTest)
+                {
+                    message.Result = (IntPtr)transparent;
+                    return;
+                }
+                base.WndProc(ref message);
+            }
+        }
+
+        private readonly Label lblText = new RowLabel
         {
             AutoSize = true,
             Name = "Text"
@@ -345,7 +394,7 @@ namespace ContextMenuX.Controls
             AutoSize = true,
             Name = "Controls"
         };
-        private readonly Label lblSeparator = new Label
+        private readonly Label lblSeparator = new RowLabel
         {
             BackColor = Color.FromArgb(220, 220, 220),
             Dock = DockStyle.Bottom,

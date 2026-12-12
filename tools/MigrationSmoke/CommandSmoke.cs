@@ -165,6 +165,69 @@ internal static class CommandSmoke
             && (string)shellTemplate.GetProperty("Directory")!.GetValue(expanded)! == @"C:\work folder"
             && (string)shellTemplate.GetProperty("Verb")!.GetValue(expanded)! == "print"
             && (int)shellTemplate.GetProperty("WindowStyle")!.GetValue(expanded)! == 3, "ShellExecute keeps typed arguments and Explorer path slots out of executable code");
+
+        using(var form = (Form)Activator.CreateInstance(type, new object?[] { null, false })!)
+        {
+            const string oldTarget = "notepad.exe";
+            const string oldArguments = "\"%V\" \"a,b\" ";
+            const string oldDirectory = @"C:\work, folder\";
+            static string LegacyLiteral(string value) => "\"" + value.Replace("\"", "\"\"") + "\"";
+            string legacy = "mshta vbscript:createobject(\"shell.application\").shellexecute("
+                + $"{LegacyLiteral(oldTarget)},{LegacyLiteral(oldArguments)},{LegacyLiteral(oldDirectory)},\"print\",3)(close)";
+            PropertyInfo commandProperty = type.GetProperty("Command")!;
+            var migrate = (Button)type.GetField("migrate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
+            var preview = (TextBox)type.GetField("preview", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
+            commandProperty.SetValue(form, legacy);
+            form.Show();
+            Application.DoEvents();
+            Check(migrate.Visible && (string)commandProperty.GetValue(form)! == legacy, "opening a legacy command offers conversion without changing the text");
+            type.GetProperty("ReadOnlyTemplate")!.SetValue(form, true);
+            Check(!migrate.Visible, "conversion is unavailable in read-only previews");
+            type.GetProperty("ReadOnlyTemplate")!.SetValue(form, false);
+            migrate.PerformClick();
+            string migrated = (string)commandProperty.GetValue(form)!;
+            Check(CommandTemplate.TrySplit(migrated, out string migratedLauncher, out string migratedArguments)
+                && migratedLauncher == launcher && !migrate.Visible && form.DialogResult == DialogResult.None,
+                "conversion stages the current launcher in the editor without accepting the dialog");
+            object converted = shellTemplate.GetMethod("Decode", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, new object[] { migratedArguments.Split(' ')[0] })!;
+            Check((string)shellTemplate.GetProperty("FileName")!.GetValue(converted)! == oldTarget
+                && (string)shellTemplate.GetProperty("Arguments")!.GetValue(converted)! == oldArguments
+                && (string)shellTemplate.GetProperty("Directory")!.GetValue(converted)! == oldDirectory
+                && (string)shellTemplate.GetProperty("Verb")!.GetValue(converted)! == "print"
+                && (int)shellTemplate.GetProperty("WindowStyle")!.GetValue(converted)! == 3,
+                "legacy conversion preserves the original shell fields and doubled-quote arguments");
+            Check(preview.Text.Contains(oldTarget) && preview.Text.Contains(oldDirectory) && preview.Text.Contains("a,b"),
+                "migrated command preview shows the actual target, directory and arguments");
+
+            var validation = (TextBox)type.GetField("validation", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
+            string missingDirectory = Path.Combine(profile, Guid.NewGuid().ToString("N"));
+            string missingProgram = Path.Combine(missingDirectory, "missing.exe");
+            string missingLegacy = legacy.Replace(oldTarget, missingProgram).Replace(oldDirectory, missingDirectory)
+                .Replace(LegacyLiteral(oldArguments), LegacyLiteral("\"unbalanced"));
+            commandProperty.SetValue(form, missingLegacy);
+            migrate.PerformClick();
+            Check(validation.Text.Contains(missingProgram) && validation.Text.Contains("工作目录")
+                && validation.Text.Contains("未配对") && !validation.Text.Contains("校验通过"),
+                "an installed launcher does not conceal an invalid target, directory or argument list");
+            commandProperty.SetValue(form, shellExecute.GetMethod("GetCommand")!.Invoke(null, new object?[]
+                { executable, "\"%1\"", "open", 1, Path.GetDirectoryName(executable) }));
+            Check(validation.Text.Contains("校验通过"), "a valid launcher and target pass static validation");
+
+            string oldLauncher = CommandTemplate.Compose(@"C:\previous install\ContextMenuX.ShellLauncher.exe", migratedArguments);
+            commandProperty.SetValue(form, oldLauncher);
+            Check(migrate.Visible && (string)commandProperty.GetValue(form)! == oldLauncher, "relocation must be selected explicitly");
+            migrate.PerformClick();
+            Check((string)commandProperty.GetValue(form)! == migrated, "relocation preserves the generated launcher's payload");
+
+            foreach(string unsupported in new[] { legacy + " ", legacy.Replace(",3)(close)", ",03)(close)"), oldLauncher + " extra" })
+            {
+                commandProperty.SetValue(form, unsupported);
+                Check(!migrate.Visible && (string)commandProperty.GetValue(form)! == unsupported, "unrecognized script or launcher arguments are not converted");
+            }
+            commandProperty.SetValue(form, migrated);
+            ((Button)form.CancelButton!).PerformClick();
+            Check(form.DialogResult == DialogResult.Cancel, "cancel discards staged legacy conversion");
+        }
         Console.WriteLine($"Command editor OK: {checks} checks; no command execution or menu writes.");
     }
 }

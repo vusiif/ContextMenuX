@@ -6,11 +6,9 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Security.AccessControl;
-using System.Security.Principal;
-using System.Threading.Tasks;
+using System.Net.Http;
+using System.Text.Json;
 using System.Windows.Forms;
-using System.Xml;
 
 namespace ContextMenuX.Controls
 {
@@ -21,71 +19,55 @@ namespace ContextMenuX.Controls
         public ShellNewSeparator Separator;
         private bool creatingItem;
 
-        public void LoadItems()
+        internal IEnumerable<object> LoadSteps()
         {
             this.AddNewItem();
             this.AddItem(new ShellNewLockItem(this));
             Separator = new ShellNewSeparator();
             this.AddItem(Separator);
-            if(ShellNewLockItem.IsLocked) this.LoadLockItems();
-            else this.LoadUnlockItems();
-        }
-
-        /// <summary>直接扫描所有扩展名</summary>
-        private void LoadUnlockItems()
-        {
-            List<string> extensions = new List<string> { "Folder" };//文件夹
-            using(RegistryKey root = Registry.ClassesRoot)
+            List<string> extensions;
+            if(ShellNewLockItem.IsLocked && Registry.GetValue(ShellNewPath, "Classes", null) is string[] cached)
+                extensions = cached.ToList();
+            else
             {
-                extensions.AddRange(Array.FindAll(root.GetSubKeyNames(), keyName => keyName.StartsWith(".")));
-                if(WinOsVersion.Current < WinOsVersion.Win10) extensions.Add("Briefcase");//公文包(Win10没有)
-                this.LoadItems(extensions);
+                extensions = new List<string> { "Folder" };
+                using var classes = RegistryKey.OpenBaseKey(RegistryHive.ClassesRoot, RegistryView.Default);
+                extensions.AddRange(Array.FindAll(classes.GetSubKeyNames(), name => name.StartsWith(".")));
+                if(WinOsVersion.Current < WinOsVersion.Win10) extensions.Add("Briefcase");
             }
-        }
 
-        /// <summary>根据ShellNewPath的Classes键值扫描</summary>
-        private void LoadLockItems()
-        {
-            string[] extensions = (string[])Registry.GetValue(ShellNewPath, "Classes", null);
-            this.LoadItems(extensions.ToList());
-        }
-
-        private void LoadItems(List<string> extensions)
-        {
             foreach(string extension in ShellNewItem.UnableSortExtensions)
             {
-                if(extensions.Contains(extension, StringComparer.OrdinalIgnoreCase))
+                int index = extensions.FindIndex(name => string.Equals(name, extension, StringComparison.OrdinalIgnoreCase));
+                if(index >= 0)
                 {
-                    extensions.Remove(extension);
+                    extensions.RemoveAt(index);
                     extensions.Insert(0, extension);
                 }
             }
-            using(RegistryKey root = Registry.ClassesRoot)
+            using(RegistryKey root = RegistryKey.OpenBaseKey(RegistryHive.ClassesRoot, RegistryView.Default))
             {
                 foreach(string extension in extensions)
                 {
+                    yield return null;
                     using(RegistryKey extKey = root.OpenSubKey(extension))
                     {
-                        string defalutOpenMode = extKey?.GetValue("")?.ToString();
-                        if(string.IsNullOrEmpty(defalutOpenMode) || defalutOpenMode.Length > 255) continue;
-                        using(RegistryKey openModeKey = root.OpenSubKey(defalutOpenMode))
-                        {
-                            if(openModeKey == null) continue;
-                            string value1 = openModeKey.GetValue("FriendlyTypeName")?.ToString();
-                            string value2 = openModeKey.GetValue("")?.ToString();
-                            value1 = ResourceString.GetDirectString(value1);
-                            if(value1.IsNullOrWhiteSpace() && value2.IsNullOrWhiteSpace()) continue;
-                        }
-                        using(RegistryKey tKey = extKey.OpenSubKey(defalutOpenMode))
+                        string defaultOpenMode = extKey?.GetValue("")?.ToString();
+                        if(string.IsNullOrEmpty(defaultOpenMode) || defaultOpenMode.Length > 255) continue;
+                        using(RegistryKey tKey = extKey.OpenSubKey(defaultOpenMode))
                         {
                             foreach(string part in ShellNewItem.SnParts)
                             {
                                 string snPart = part;
-                                if(tKey != null) snPart = $@"{defalutOpenMode}\{snPart}";
+                                if(tKey != null) snPart = $@"{defaultOpenMode}\{snPart}";
                                 using(RegistryKey snKey = extKey.OpenSubKey(snPart))
                                 {
                                     if(ShellNewItem.EffectValueNames.Any(valueName => snKey?.GetValue(valueName) != null))
                                     {
+                                        using var mode = root.OpenSubKey(defaultOpenMode);
+                                        if(mode == null) break;
+                                        string friendly = ResourceString.GetDirectString(mode.GetValue("FriendlyTypeName")?.ToString());
+                                        if(friendly.IsNullOrWhiteSpace() && (mode.GetValue("")?.ToString()).IsNullOrWhiteSpace()) break;
                                         ShellNewItem item = new ShellNewItem(this, snKey.Name);
                                         if(item.BeforeSeparator)
                                         {
@@ -110,16 +92,28 @@ namespace ContextMenuX.Controls
         {
             int index = this.GetItemIndex(shellNewItem);
             index += isUp ? -1 : 1;
-            if(index == this.Controls.Count) return;
+            if(index < 0 || index >= this.Controls.Count) return;
             Control ctr = this.Controls[index];
             if(ctr is ShellNewItem item && item.CanSort)
             {
-                this.SetItemIndex(shellNewItem, index);
-                this.SaveSorting();
+                string[] order = GetSortOrder();
+                int source = Array.IndexOf(order, shellNewItem.Extension);
+                int destination = Array.IndexOf(order, item.Extension);
+                if(source < 0 || destination < 0) return;
+                (order[source], order[destination]) = (order[destination], order[source]);
+                try
+                {
+                    ShellNewSorting.Save(ShellNewPath, order, false, WriteSortOrder);
+                    this.SetItemIndex(shellNewItem, index);
+                }
+                catch(Exception exception)
+                {
+                    AppMessageBox.Show("保存新建菜单顺序未完成，请刷新核对。\r\n" + exception.Message);
+                }
             }
         }
 
-        public void SaveSorting()
+        private string[] GetSortOrder()
         {
             List<string> extensions = new List<string>();
             for(int i = 2; i < this.Controls.Count; i++)
@@ -129,10 +123,16 @@ namespace ContextMenuX.Controls
                     extensions.Add(item.Extension);
                 }
             }
-            ShellNewLockItem.UnLock();
-            RegistryEx.SetValue(ShellNewPath, "Classes", extensions.ToArray());
-            ShellNewLockItem.Lock();
+            return extensions.ToArray();
         }
+
+        private static void WriteSortOrder(string[] extensions) =>
+            RegistryEx.SetValue(ShellNewPath, "Classes", extensions, RegistryValueKind.MultiString);
+
+        public void SaveSorting() => SaveSorting(false);
+
+        private void SaveSorting(bool enableLock) =>
+            ShellNewSorting.Save(ShellNewPath, GetSortOrder(), enableLock, WriteSortOrder);
 
         private void AddNewItem()
         {
@@ -169,14 +169,29 @@ namespace ContextMenuX.Controls
                     }
 
                     string extensionPath = $@"{RegistryEx.CLASSES_ROOT}\{extension}";
-                    if(AppMessageBox.Show("新建项将写入当前用户 Classes，并保存创建记录。\r\n"
-                        + "若扩展名缺少默认关联，会另存单值记录后补写；两项需分别恢复。\r\n是否继续？", MessageBoxButtons.OKCancel) != DialogResult.OK) return;
                     try
                     {
                         creatingItem = true;
                         bool useGithub = AppConfig.RequestUseGithub;
-                        byte[] bytes = await Task.Run(() => GetWebShellNewData(extension, useGithub));
-                        if(IsDisposed) return;
+                        byte[] bytes = null;
+                        string templateInfo;
+                        try
+                        {
+                            bytes = await ShellNewTemplates.DownloadAsync(extension, useGithub);
+                            templateInfo = bytes == null
+                                ? "在线目录没有此扩展名的模板。本次将创建空文件项。"
+                                : $"本次将使用在线模板（{bytes.Length} 字节）。";
+                        }
+                        catch(Exception exception) when(exception is HttpRequestException || exception is IOException ||
+                            exception is InvalidDataException || exception is JsonException || exception is OperationCanceledException)
+                        {
+                            templateInfo = "未能读取在线模板。继续将创建空文件项。若需使用模板，请取消后重试。\r\n" +
+                                exception.Message;
+                        }
+                        if(IsDisposed || newItem.IsDisposed || newItem.Parent != this) return;
+                        if(AppMessageBox.Show(templateInfo + "\r\n\r\n新建项将写入当前用户 Classes，并保存创建记录。\r\n"
+                            + "若扩展名缺少默认关联，会另存单值记录后补写；两项需分别恢复。\r\n是否继续？",
+                            MessageBoxButtons.OKCancel) != DialogResult.OK) return;
                         RegistryEx.CreateShellNew(extensionPath, openMode, bytes);
                         ShellNewItem item = new ShellNewItem(this, extensionPath + @"\ShellNew");
                         this.AddItem(item);
@@ -187,37 +202,13 @@ namespace ContextMenuX.Controls
                         }
                         if(ShellNewLockItem.IsLocked) this.SaveSorting();
                     }
-                    catch(Exception error) { AppMessageBox.Show("新建菜单未全部完成。请刷新核对，并查看操作历史。\r\n" + error.Message); }
+                    catch(Exception error)
+                    {
+                        if(!IsDisposed) AppMessageBox.Show("新建菜单未全部完成。请刷新核对，并查看操作历史。\r\n" + error.Message);
+                    }
                     finally { creatingItem = false; }
                 }
             };
-        }
-
-        private static byte[] GetWebShellNewData(string extension, bool useGithub)
-        {
-            string apiUrl = useGithub ? AppConfig.GithubShellNewApi : AppConfig.GiteeShellNewApi;
-            using(UAWebClient client = new UAWebClient())
-            {
-                XmlDocument doc = client.GetWebJsonToXml(apiUrl);
-                if(doc?.DocumentElement == null) return null;
-                foreach(XmlNode node in doc.DocumentElement.ChildNodes)
-                {
-                    string name = node.SelectSingleNode("name")?.InnerText;
-                    if(string.IsNullOrEmpty(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) continue;
-                    string str = Path.GetExtension(name);
-                    if(string.Equals(str, extension, StringComparison.OrdinalIgnoreCase))
-                    {
-                        try
-                        {
-                            string dirUrl = useGithub ? AppConfig.GithubShellNewRawDir : AppConfig.GiteeShellNewRawDir;
-                            string fileUrl = $"{dirUrl}/{Uri.EscapeDataString(name)}";
-                            return client.DownloadData(fileUrl);
-                        }
-                        catch { return null; }
-                    }
-                }
-                return null;
-            }
         }
 
         public sealed class ShellNewLockItem : MyListItem, IChkVisibleItem, IBtnShowMenuItem, ITsiWebSearchItem, ITsiRegPathItem
@@ -226,10 +217,14 @@ namespace ContextMenuX.Controls
             {
                 this.Owner = list;
                 this.Image = AppImage.Lock;
-                this.Text = AppString.Other.LockNewMenu;
+                ShellNewSortState state = ShellNewSorting.ReadState(ShellNewPath);
+                bool externalLock = state == ShellNewSortState.Unavailable;
+                this.Text = externalLock ? AppString.Other.LockNewMenu + "（保留现有权限）" : AppString.Other.LockNewMenu;
                 BtnShowMenu = new MenuButton(this);
-                ChkVisible = new VisibleCheckBox(this) { Checked = IsLocked };
-                ToolTipBox.SetToolTip(ChkVisible, AppString.Tip.LockNewMenu);
+                ChkVisible = new VisibleCheckBox(this) { Checked = state == ShellNewSortState.ManagedLock, Enabled = !externalLock };
+                ToolTipBox.SetToolTip(ChkVisible, externalLock
+                    ? "此项由旧版本或其他程序设置权限，或者无法读取权限。请打开对应注册表项核对。"
+                    : AppString.Tip.LockNewMenu);
                 TsiSearch = new WebSearchMenuItem(this);
                 TsiRegLocation = new RegLocationMenuItem(this);
                 this.ContextMenuStrip.Items.AddRange(new ToolStripItem[]
@@ -247,8 +242,8 @@ namespace ContextMenuX.Controls
                 get => IsLocked;
                 set
                 {
-                    if(value) Owner.SaveSorting();
-                    else UnLock();
+                    if(value) Owner.SaveSorting(true);
+                    else ShellNewSorting.Unlock(ShellNewPath);
                     foreach(Control ctr in Owner.Controls)
                     {
                         if(ctr is ShellNewItem item)
@@ -263,55 +258,7 @@ namespace ContextMenuX.Controls
             public string RegPath => ShellNewPath;
             public string ValueName => "Classes";
 
-            public static bool IsLocked
-            {
-                get
-                {
-                    using(RegistryKey key = RegistryEx.GetRegistryKey(ShellNewPath))
-                    {
-                        if(key == null) return false;
-                        RegistrySecurity rs = key.GetAccessControl();
-                        foreach(RegistryAccessRule rar in rs.GetAccessRules(true, true, typeof(NTAccount)))
-                        {
-                            if(rar.AccessControlType.ToString().Equals("Deny", StringComparison.OrdinalIgnoreCase))
-                            {
-                                if(rar.IdentityReference.ToString().Equals("Everyone", StringComparison.OrdinalIgnoreCase)) return true;
-                            }
-                        }
-                    }
-                    return false;
-                }
-            }
-
-            public static void Lock()
-            {
-                using(RegistryKey key = RegistryEx.GetRegistryKey(ShellNewPath, RegistryKeyPermissionCheck.ReadWriteSubTree, RegistryRights.ChangePermissions))
-                {
-                    RegistrySecurity rs = new RegistrySecurity();
-                    RegistryAccessRule rar = new RegistryAccessRule("Everyone", RegistryRights.Delete | RegistryRights.WriteKey, AccessControlType.Deny);
-                    rs.AddAccessRule(rar);
-                    key.SetAccessControl(rs);
-                }
-            }
-
-            public static void UnLock()
-            {
-                using(RegistryKey key = RegistryEx.GetRegistryKey(ShellNewPath, RegistryKeyPermissionCheck.ReadWriteSubTree, RegistryRights.ChangePermissions))
-                {
-                    RegistrySecurity rs = key.GetAccessControl();
-                    foreach(RegistryAccessRule rar in rs.GetAccessRules(true, true, typeof(NTAccount)))
-                    {
-                        if(rar.AccessControlType.ToString().Equals("Deny", StringComparison.OrdinalIgnoreCase))
-                        {
-                            if(rar.IdentityReference.ToString().Equals("Everyone", StringComparison.OrdinalIgnoreCase))
-                            {
-                                rs.RemoveAccessRule(rar);
-                            }
-                        }
-                    }
-                    key.SetAccessControl(rs);
-                }
-            }
+            public static bool IsLocked => ShellNewSorting.ReadState(ShellNewPath) == ShellNewSortState.ManagedLock;
         }
 
         public sealed class ShellNewSeparator : MyListItem

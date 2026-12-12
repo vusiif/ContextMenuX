@@ -17,7 +17,8 @@ namespace ContextMenuX.Controls
             using(EnhanceMenusList list = new EnhanceMenusList())
             {
                 frm.Text = AppString.SideBar.EnhanceMenu;
-                frm.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+                using var icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+                frm.Icon = icon;
                 frm.TopMost = AppConfig.TopMost;
                 frm.AddList(list);
                 list.ScenePath = this.ScenePath;

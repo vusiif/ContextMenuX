@@ -2,6 +2,7 @@
 using ContextMenuX.Methods;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 using System.Windows.Forms;
@@ -29,6 +30,7 @@ namespace ContextMenuX
             DragDropToAnalysis();
             AddContextMenus();
             ResizeSideBar();
+            loadTimer.Tick += LoadNextBatch;
             JumpItem(0, 0);
         }
 
@@ -41,7 +43,8 @@ namespace ContextMenuX
             new MyToolBarButton(AppImage.About, AppString.ToolBar.About)
         };
 
-        private Control[] MainControls => new Control[]
+        private Control[] mainControls;
+        private Control[] MainControls => mainControls ??= new Control[]
         {
             shellList, shellNewList, sendToList, openWithList, winXList,
             enhanceMenusList, detailedEditList, guidBlockedList, iEList,
@@ -216,6 +219,7 @@ namespace ContextMenuX
 
         private void RefreshApp()
         {
+            StopLoading();
             this.Cursor = Cursors.WaitCursor;
             ObjectPath.FilePathDic.Clear();
             AppConfig.ReloadConfig();
@@ -243,8 +247,87 @@ namespace ContextMenuX
             SwitchItem();
         }
 
+        private readonly Timer loadTimer = new Timer { Interval = 15 };
+        private IEnumerator<object> pendingSteps;
+        private MyList loadingList;
+        private bool processingBatch;
+        internal Action<Exception> ReportPageError { get; set; } =
+            error => AppMessageBox.Show("加载未完成，请刷新重试。\r\n" + error.Message);
+        internal bool IsPageLoading => pendingSteps != null;
+
+        internal void ReloadCurrentPage() => SwitchItem();
+
+        private void StartLoading(MyList list, IEnumerable<object> steps)
+        {
+            loadingList = list;
+            pendingSteps = steps.GetEnumerator();
+            list.Enabled = false;
+            list.Visible = true;
+            list.UseWaitCursor = true;
+            loadTimer.Start();
+        }
+
+        // Keep registry handles and controls on the UI thread. Yield between rows or XML groups.
+        private void LoadNextBatch(object sender, EventArgs e)
+        {
+            // Keep the timer running so elapsed work counts towards its interval.
+            // A nested dialog can pump messages, but must not re-enter MoveNext.
+            if(processingBatch || pendingSteps == null) return;
+            processingBatch = true;
+            var steps = pendingSteps;
+            var list = loadingList;
+            var elapsed = Stopwatch.StartNew();
+            list.SuspendLayout();
+            try
+            {
+                while(elapsed.ElapsedMilliseconds < 15)
+                {
+                    if(steps != pendingSteps) return;
+                    if(steps.MoveNext()) continue;
+                    if(steps != pendingSteps) return;
+                    StopLoading();
+                    SuspendMainBodyWhenMove = list.Controls.Count > 50;
+                    return;
+                }
+            }
+            catch(Exception exception)
+            {
+                if(steps != pendingSteps) return;
+                StopLoading();
+                list.ClearItems();
+                ReportPageError(exception);
+            }
+            finally
+            {
+                processingBatch = false;
+                if(!list.IsDisposed) list.ResumeLayout();
+            }
+        }
+
+        private void StopLoading()
+        {
+            if(pendingSteps == null) return;
+            loadTimer.Stop();
+            pendingSteps.Dispose();
+            pendingSteps = null;
+            loadingList.UseWaitCursor = false;
+            loadingList.Enabled = true;
+            loadingList = null;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if(disposing)
+            {
+                StopLoading();
+                loadTimer.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+
         private void SwitchItem()
         {
+            StopLoading();
             var controls = MainControls;
             MainBody.CancelPendingWheel();
             MainBody.SuspendLayout();
@@ -330,24 +413,23 @@ namespace ContextMenuX
             switch(SideBar.SelectedIndex)
             {
                 case 11:
-                    shellNewList.LoadItems(); shellNewList.Visible = true; break;
+                    StartLoading(shellNewList, shellNewList.LoadSteps()); break;
                 case 12:
                     sendToList.LoadItems(); sendToList.Visible = true; break;
                 case 13:
-                    openWithList.LoadItems(); openWithList.Visible = true; break;
+                    StartLoading(openWithList, openWithList.LoadSteps()); break;
                 case 15:
                     winXList.LoadItems(); winXList.Visible = true; break;
                 default:
                     shellList.Scene = GeneralShellScenes[SideBar.SelectedIndex];
-                    shellList.LoadItems(); shellList.Visible = true; break;
+                    StartLoading(shellList, shellList.LoadSteps()); break;
             }
         }
 
         private void SwitchTypeItem()
         {
             shellList.Scene = (ShellList.Scenes)TypeShellScenes[SideBar.SelectedIndex];
-            shellList.LoadItems();
-            shellList.Visible = true;
+            StartLoading(shellList, shellList.LoadSteps());
         }
 
         private void SwitchOtherRuleItem()
@@ -355,15 +437,15 @@ namespace ContextMenuX
             switch(SideBar.SelectedIndex)
             {
                 case 0:
-                    enhanceMenusList.ScenePath = null; enhanceMenusList.LoadItems(); enhanceMenusList.Visible = true; break;
+                    enhanceMenusList.ScenePath = null; StartLoading(enhanceMenusList, enhanceMenusList.LoadSteps()); break;
                 case 1:
-                    detailedEditList.GroupGuid = Guid.Empty; detailedEditList.LoadItems(); detailedEditList.Visible = true; break;
+                    detailedEditList.GroupGuid = Guid.Empty; StartLoading(detailedEditList, detailedEditList.LoadSteps()); break;
                 case 3:
-                    shellList.Scene = ShellList.Scenes.DragDrop; shellList.LoadItems(); shellList.Visible = true; break;
+                    shellList.Scene = ShellList.Scenes.DragDrop; StartLoading(shellList, shellList.LoadSteps()); break;
                 case 4:
-                    shellList.Scene = ShellList.Scenes.CommandStore; shellList.LoadItems(); shellList.Visible = true; break;
+                    shellList.Scene = ShellList.Scenes.CommandStore; StartLoading(shellList, shellList.LoadSteps()); break;
                 case 5:
-                    shellList.Scene = ShellList.Scenes.CustomRegPath; shellList.LoadItems(); shellList.Visible = true; break;
+                    shellList.Scene = ShellList.Scenes.CustomRegPath; StartLoading(shellList, shellList.LoadSteps()); break;
                 case 7:
                     guidBlockedList.LoadItems(); guidBlockedList.Visible = true; break;
                 case 8:

@@ -29,7 +29,7 @@ namespace ContextMenuX.Controls
                 if(IsShortcut) this.ShellLink = new ShellLink(value);
                 ChkVisible.Enabled = TsiDeleteMe.Enabled = TsiChangeIcon.Enabled = !Directory.Exists(value);
                 this.Text = this.ItemText;
-                this.Image = this.ItemImage;
+                this.SetOwnedIcon(ItemIcon, AppImage.NotFound);
             }
         }
 
@@ -37,7 +37,6 @@ namespace ContextMenuX.Controls
         private string FileExtension => Path.GetExtension(FilePath);
         private bool IsShortcut => FileExtension.ToLower() == ".lnk";
         public string SearchText => $"{AppString.SideBar.SendTo} {Text}";
-        private Image ItemImage => ItemIcon?.ToBitmap() ?? AppImage.NotFound;
 
         public string ItemFilePath
         {
@@ -212,7 +211,7 @@ namespace ContextMenuX.Controls
             {
                 if(TsiChangeCommand.ChangeCommand(ShellLink))
                 {
-                    Image = this.ItemImage;
+                    SetOwnedIcon(ItemIcon, AppImage.NotFound);
                 }
             };
         }

@@ -57,7 +57,7 @@ namespace ContextMenuX.Controls
             {
                 regPath = value;
                 this.Text = this.ItemText;
-                this.Image = GuidInfo.GetImage(Guid);
+                this.SetOwnedImage(GuidInfo.CloneImage(Guid));
             }
         }
 

@@ -51,7 +51,6 @@ namespace ContextMenuX.Controls
                     if(GuidEx.TryParse(dlg.Text, out guid))
                     {
                         string value = guid.ToString("B");
-                        Array.ForEach(BlockedPaths, path => RegistryEx.SetValue(path, value, ""));
                         for(int i = 1; i < Controls.Count; i++)
                         {
                             if(((GuidBlockedItem)Controls[i]).Guid.Equals(guid))
@@ -60,6 +59,8 @@ namespace ContextMenuX.Controls
                                 return;
                             }
                         }
+                        try { RegistryEx.SetExtensionBlocked(BlockedPaths, value, true); }
+                        catch(Exception error) { AppMessageBox.Show(error.Message); return; }
                         this.InsertItem(new GuidBlockedItem(value), 1);
                         ExplorerRestarter.Show();
                     }

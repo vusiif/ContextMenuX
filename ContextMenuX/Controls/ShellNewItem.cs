@@ -59,7 +59,7 @@ namespace ContextMenuX.Controls
             {
                 regPath = value;
                 this.Text = this.ItemText;
-                this.Image = this.ItemIcon.ToBitmap();
+                this.SetOwnedIcon(ItemIcon, AppImage.NotFound);
             }
         }
 
@@ -73,7 +73,7 @@ namespace ContextMenuX.Controls
         private string DefaultOpenMode => Registry.GetValue($@"{RegistryEx.CLASSES_ROOT}\{Extension}", "", null)?.ToString();//HKCR默认值打开方式
         private string DefaultOpenModePath => $@"{RegistryEx.CLASSES_ROOT}\{DefaultOpenMode}";//HKCR默认值打开方式路径
         public bool CanSort => !UnableSortExtensions.Contains(Extension, StringComparer.OrdinalIgnoreCase);//能够排序的
-        private bool CanEditData => UnableEditDataValues.All(value => Registry.GetValue(RegPath, value, null) == null);//能够编辑初始数据的
+        private bool CanEditData => TryReadInitialText(RegPath, out _);
         private bool CanChangeCommand => UnableChangeCommandValues.All(value => Registry.GetValue(RegPath, value, null) == null);//能够更改菜单命令的
         private bool DefaultBeforeSeparator => DefaultBeforeSeparatorExtensions.Contains(Extension, StringComparer.OrdinalIgnoreCase);//默认显示在分割线上不可更改的
 
@@ -171,10 +171,33 @@ namespace ContextMenuX.Controls
         public string IconPath { get; set; }
         public int IconIndex { get; set; }
 
-        private object InitialData
+        internal static bool TryReadInitialText(string path, out string text)
         {
-            get => Registry.GetValue(RegPath, "Data", null);
-            set => RegistryEx.SetValue(RegPath, "Data", value);
+            text = null;
+            try
+            {
+                using var key = RegistryEx.GetRegistryKey(path);
+                if(key == null) return false;
+                string[] names = key.GetValueNames();
+                if(UnableEditDataValues.Any(name => names.Contains(name, StringComparer.OrdinalIgnoreCase))) return false;
+                if(!names.Contains("Data", StringComparer.OrdinalIgnoreCase)) return true;
+                // A downloaded template can be arbitrary bytes. Never offer a lossy text conversion.
+                if(key.GetValueKind("Data") != RegistryValueKind.String) return false;
+                text = key.GetValue("Data", null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+                return text != null;
+            }
+            catch(Exception error) when(error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                System.Diagnostics.Trace.WriteLine(error);
+                return false;
+            }
+        }
+
+        internal static void SaveInitialText(string path, string original, string text)
+        {
+            if(!TryReadInitialText(path, out string current) || current != original)
+                throw new IOException("新建项的初始数据已变化或无法作为文本编辑，请刷新后重试。");
+            if(text != original) RegistryEx.SetShellNewText(path, original, text);
         }
 
         public string ItemCommand
@@ -276,15 +299,18 @@ namespace ContextMenuX.Controls
 
         private void EditInitialData()
         {
+            if(!TryReadInitialText(RegPath, out string original)) return;
             if(AppMessageBox.Show(AppString.Message.EditInitialData,
                 MessageBoxButtons.YesNo) != DialogResult.Yes) return;
             using(InputDialog dlg = new InputDialog
             {
                 Title = AppString.Menu.InitialData,
-                Text = this.InitialData?.ToString()
+                Text = original
             })
             {
-                if(dlg.ShowDialog() == DialogResult.OK) this.InitialData = dlg.Text;
+                if(dlg.ShowDialog() != DialogResult.OK) return;
+                try { SaveInitialText(RegPath, original, dlg.Text); }
+                catch(Exception error) { AppMessageBox.Show(error.Message); }
             }
         }
 

@@ -264,3 +264,8 @@ __pycache__/
 !README.MD
 !README.md
 !readme.md
+
+# Local validation receipts and portable outputs
+/.sandbox-test/
+/dist/
+/docs/debug.log

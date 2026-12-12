@@ -163,41 +163,46 @@ namespace ContextMenuX.Methods
         public static void HashLnk(string lnkPath)
         {
             SHCreateItemFromParsingName(lnkPath, null, typeof(IShellItem2).GUID, out IShellItem item);
-            IShellItem2 item2 = (IShellItem2)item;
-            PSGetPropertyKeyFromName("System.Link.TargetParsingPath", out PropertyKey pk);
-            //shellPKey = PKEY_Link_TargetParsingPath
-            //formatID = B9B4B3FC-2B51-4A42-B5D8-324146AFCF25, propID = 2
-            string targetPath;
-            try { targetPath = item2.GetString(pk); }
-            catch { targetPath = null; }
+            try
+            {
+                IShellItem2 item2 = (IShellItem2)item;
+                PSGetPropertyKeyFromName("System.Link.TargetParsingPath", out PropertyKey pk);
+                //shellPKey = PKEY_Link_TargetParsingPath
+                //formatID = B9B4B3FC-2B51-4A42-B5D8-324146AFCF25, propID = 2
+                string targetPath;
+                try { targetPath = item2.GetString(pk); }
+                catch { targetPath = null; }
 
-            PSGetPropertyKeyFromName("System.Link.Arguments", out pk);
-            //shellPKey = PKEY_Link_Arguments
-            //formatID = 436F2667-14E2-4FEB-B30A-146C53B5B674, propID = 100
-            string arguments;
-            try { arguments = item2.GetString(pk); }
-            catch { arguments = null; }
+                PSGetPropertyKeyFromName("System.Link.Arguments", out pk);
+                //shellPKey = PKEY_Link_Arguments
+                //formatID = 436F2667-14E2-4FEB-B30A-146C53B5B674, propID = 100
+                string arguments;
+                try { arguments = item2.GetString(pk); }
+                catch { arguments = null; }
 
-            string blob = GetGeneralizePath(targetPath) + arguments;
-            blob += "do not prehash links.  this should only be done by the user.";//特殊但必须存在的字符串
-            blob = blob.ToLower();
-            byte[] inBytes = Encoding.Unicode.GetBytes(blob);
-            int byteCount = inBytes.Length;
-            byte[] outBytes = new byte[byteCount];
-            HashData(inBytes, byteCount, outBytes, byteCount);
-            uint hash = BitConverter.ToUInt32(outBytes, 0);
+                string blob = GetGeneralizePath(targetPath) + arguments;
+                blob += "do not prehash links.  this should only be done by the user.";//特殊但必须存在的字符串
+                blob = blob.ToLower();
+                byte[] inBytes = Encoding.Unicode.GetBytes(blob);
+                int byteCount = inBytes.Length;
+                byte[] outBytes = new byte[byteCount];
+                HashData(inBytes, byteCount, outBytes, byteCount);
+                uint hash = BitConverter.ToUInt32(outBytes, 0);
 
-            Guid guid = typeof(IPropertyStore).GUID;
-            IPropertyStore store = item2.GetPropertyStore(GPS.READWRITE, ref guid);
-            PSGetPropertyKeyFromName("System.Winx.Hash", out pk);
-            //shellPKey = PKEY_WINX_HASH
-            //formatID = FB8D2D7B-90D1-4E34-BF60-6EAC09922BBF, propID = 2
-            PropVariant pv = new PropVariant { VarType = VarEnum.VT_UI4, ulVal = hash };
-            store.SetValue(ref pk, ref pv);
-            store.Commit();
-
-            Marshal.ReleaseComObject(store);
-            Marshal.ReleaseComObject(item);
+                Guid guid = typeof(IPropertyStore).GUID;
+                IPropertyStore store = item2.GetPropertyStore(GPS.READWRITE, ref guid);
+                try
+                {
+                    PSGetPropertyKeyFromName("System.Winx.Hash", out pk);
+                    //shellPKey = PKEY_WINX_HASH
+                    //formatID = FB8D2D7B-90D1-4E34-BF60-6EAC09922BBF, propID = 2
+                    PropVariant pv = new PropVariant { VarType = VarEnum.VT_UI4, ulVal = hash };
+                    store.SetValue(ref pk, ref pv);
+                    store.Commit();
+                }
+                finally { if(store != null) Marshal.ReleaseComObject(store); }
+            }
+            finally { if(item != null) Marshal.ReleaseComObject(item); }
         }
 
         private static readonly Dictionary<string, string> GeneralizePathDic = new Dictionary<string, string>
