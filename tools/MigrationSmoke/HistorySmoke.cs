@@ -80,6 +80,19 @@ internal static class HistorySmoke
             }
             string valueEdit = CreateValue("00-value-edit", true);
             string valueCreate = CreateValue("00-value-new", false);
+            string WithState(string file, string state)
+            {
+                File.WriteAllText(file + ".state.json", JsonSerializer.Serialize(new { State = state }));
+                return file;
+            }
+            WithState(valueEdit, "Completed");
+            WithState(valueCreate, "Completed");
+            string completedDelete = WithState(Create("00-complete-delete", "Delete", RegistryView.Registry64), "Completed");
+            string partialMove = WithState(Create("00-partial-move", "Move", RegistryView.Registry64), "DestinationVerified");
+            string failedDelete = WithState(Create("00-failed-delete", "Delete", RegistryView.Registry64), "Failed");
+            string unknownValue = CreateValue("00-unknown-value", true);
+            string preparedValue = WithState(CreateValue("00-prepared-value", false), "Prepared");
+            string failedValue = WithState(CreateValue("00-failed-value", true), "Failed");
             string CreateMenuRecord(string name, bool completed)
             {
                 string file = Path.Combine(fixture, name + ".registry.json");
@@ -110,7 +123,7 @@ internal static class HistorySmoke
                 var history = (ListView)type.GetField("history", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
                 var restore = (Button)type.GetField("restore", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
                 var original = (Button)type.GetField("restoreOriginal", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
-                Check(history.Items.Count == 9, "tree, value and creation entries including damaged snapshot are displayed");
+                Check(history.Items.Count == 15, "tree, value and creation entries including damaged snapshot are displayed");
                 void Select(string file)
                 {
                     foreach(ListViewItem entry in history.Items) entry.Selected = false;
@@ -124,7 +137,19 @@ internal static class HistorySmoke
                 Select(failed);
                 Check(restore.Enabled && !original.Enabled, "copy snapshot does not offer original-target restore");
                 Select(deleted);
-                Check(original.Enabled, "deletion snapshot offers original-target restore");
+                Check(restore.Enabled && !original.Enabled, "prepared deletion allows a separate copy only");
+                Select(completedDelete);
+                Check(original.Enabled, "completed deletion offers original-target restore");
+                Select(partialMove);
+                Check(restore.Enabled && !original.Enabled, "partly completed move cannot restore in place");
+                Select(failedDelete);
+                Check(restore.Enabled && !original.Enabled, "failed deletion cannot restore in place");
+                Select(unknownValue);
+                Check(restore.Enabled && !original.Enabled, "unknown status cannot overwrite a value");
+                Select(preparedValue);
+                Check(!restore.Enabled && !original.Enabled, "prepared creation cannot remove a value or fabricate a copy");
+                Select(failedValue);
+                Check(restore.Enabled && original.Enabled, "failed value write retains checked recovery of a known result");
                 Select(valueEdit);
                 Check(restore.Enabled && original.Enabled, "value snapshot offers single-value restore or a new-key data copy");
                 Select(valueCreate);
@@ -148,6 +173,27 @@ internal static class HistorySmoke
             bool unchanged = before.All(pair => File.Exists(pair.Key)
                 && pair.Value == Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(pair.Key))));
             Check(unchanged, "opening and selecting history never writes snapshots or state");
+            const BindingFlags hidden = BindingFlags.Static | BindingFlags.NonPublic;
+            var validate = type.GetMethod("CheckSelection", hidden)!;
+            void Refused(RegistryBackupInfo selection, bool original, string destination, string message)
+            {
+                try { validate.Invoke(null, new object[] { selection, original, destination }); }
+                catch(TargetInvocationException error) when(error.InnerException is IOException) { Check(true, message); return; }
+                throw new InvalidOperationException("Missing refusal: " + message);
+            }
+            Refused(RegistryTreeOperations.InspectBackup(deleted), false,
+                @"HKCU\software\ContextMenuX.Tests\HistoryFixture\", "a path alias cannot bypass the original-target restriction");
+            Refused(RegistryTreeOperations.InspectBackup(partialMove), true, info.Source, "execution rechecks incomplete state");
+            WithState(move, "Failed");
+            Refused(info, true, info.Source, "changed status after confirmation blocks restore");
+            WithState(move, "Completed");
+            File.Copy(completedDelete, move, true);
+            File.Copy(completedDelete + ".sha256", move + ".sha256", true);
+            Refused(info, true, info.Source, "a different valid snapshot cannot replace the selected snapshot");
+            string Message(bool undo, string? result) =>
+                (string)type.GetMethod("ResultMessage", hidden)!.Invoke(null, new object?[] { undo, result })!;
+            Check(Message(false, null).Contains("未写入") && Message(false, "receipt").Contains("恢复完成"), "matched registry value is not a new write");
+            Check(Message(true, null).Contains("未删除") && Message(true, "receipt").Contains("已撤销"), "absent menu is not a new deletion");
             string absent = Path.Combine(fixture, "not-created");
             using(var form = (Form)Activator.CreateInstance(type, new object[] { absent })!)
                 Check(!Directory.Exists(absent), "empty history does not create a backup directory");

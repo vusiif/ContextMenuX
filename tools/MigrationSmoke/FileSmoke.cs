@@ -83,10 +83,30 @@ internal static class FileSmoke
                 File.WriteAllText(ini, "changed ini");
             });
             Check(FileOperations.Inspect(changed).Before.Length == 2 && FileOperations.Status(changed) == "Completed", "durable multi-file snapshot and receipt");
-            ops.Restore(changed);
+            string resultPath = changed + ".result.json";
+            byte[] originalResult = File.ReadAllBytes(resultPath);
+            void SetResult(byte[] data)
+            {
+                File.WriteAllBytes(resultPath, data);
+                File.WriteAllText(resultPath + ".sha256", Convert.ToHexString(SHA256.HashData(data)));
+            }
+            var result = JsonSerializer.Deserialize<FileOperations.Result>(originalResult)!;
+            result.State = "Prepared";
+            SetResult(JsonSerializer.SerializeToUtf8Bytes(result));
+            Reject<InvalidDataException>(() => ops.Restore(changed));
+            Check(!FileOperations.CanRestore(changed) && File.ReadAllText(file) == "changed",
+                "an incomplete receipt cannot authorize a restore even with an after-list");
+            SetResult(originalResult);
+            string restored = ops.Restore(changed);
             Check(File.ReadAllBytes(file).SequenceEqual(original) && File.ReadAllBytes(ini).SequenceEqual(originalIni), "binary bytes and original INI encoding restored");
             Check(File.GetLastWriteTimeUtc(file) == timestamp && File.GetAttributes(ini).HasFlag(FileAttributes.System), "timestamps and attributes restored");
-            Check(ops.Restore(changed) == null, "repeated restore does not write");
+            string? repeated = ops.Restore(changed);
+            Check(repeated == null, "repeated restore does not write");
+            var resultMessage = typeof(FileOperations).Assembly.GetType("ContextMenuX.Controls.FileHistoryDialog", true)!
+                .GetMethod("ResultMessage", BindingFlags.Static | BindingFlags.NonPublic)!;
+            Check(((string)resultMessage.Invoke(null, new object?[] { repeated })!).Contains("未写入")
+                && ((string)resultMessage.Invoke(null, new object[] { restored })!).Contains("恢复完成"),
+                "file history distinguishes an already matched snapshot from a completed write");
             string created = Path.Combine(fixture, "created.bin");
             string creation = ops.Execute("Test.Create", new[] { created }, () => File.WriteAllText(created, "new"));
             ops.Restore(creation);

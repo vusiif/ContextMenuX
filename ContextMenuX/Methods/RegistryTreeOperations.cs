@@ -36,7 +36,7 @@ namespace ContextMenuX.Methods
         public static RegistryBackupInfo InspectBackup(string file)
         {
             file = Path.GetFullPath(file);
-            Backup backup = ReadBackup(file);
+            Backup backup = ReadBackup(file, out string checksum);
             string state = "Unknown";
             string error = null;
             if(File.Exists(file + ".state.json"))
@@ -64,7 +64,14 @@ namespace ContextMenuX.Methods
                 catch(Exception) { /* An incomplete creation remains inspectable without a valid completion receipt. */ }
             }
             return new RegistryBackupInfo(file, backup.CreatedUtc, backup.Operation, backup.Source,
-                backup.Destination, backup.View, state, error, backup.SnapshotKind, backup.ValueName, backup.Tree.Values.Count > 0, relatedFiles);
+                backup.Destination, backup.View, state, error, backup.SnapshotKind, backup.ValueName, backup.Tree.Values.Count > 0,
+                relatedFiles, backup.AfterValue != null, checksum);
+        }
+
+        internal static void CheckCopyTarget(RegistryBackupInfo info, string destination)
+        {
+            if(string.Equals(Normalize(destination), Normalize(info.Source), StringComparison.OrdinalIgnoreCase))
+                throw new IOException("新位置不能与原位置相同。请核对操作状态后使用原位恢复。");
         }
 
         private string Transfer(string source, string destination, bool move, bool allowExistingEmpty = false, Func<Tree, bool> expectedSource = null)
@@ -229,10 +236,13 @@ namespace ContextMenuX.Methods
             return file;
         }
 
-        private static Backup ReadBackup(string file)
+        private static Backup ReadBackup(string file) => ReadBackup(file, out _);
+
+        private static Backup ReadBackup(string file, out string checksum)
         {
             byte[] bytes = File.ReadAllBytes(file);
-            if(!string.Equals(File.ReadAllText(file + ".sha256").Trim(), Convert.ToHexString(SHA256.HashData(bytes)), StringComparison.OrdinalIgnoreCase))
+            checksum = Convert.ToHexString(SHA256.HashData(bytes));
+            if(!string.Equals(File.ReadAllText(file + ".sha256").Trim(), checksum, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("备份校验值不一致，未执行恢复。");
             Backup backup = JsonSerializer.Deserialize<Backup>(bytes);
             ValidateBackup(backup);
@@ -476,13 +486,28 @@ namespace ContextMenuX.Methods
         public string ValueName { get; }
         public bool HasOriginalValue { get; }
         public string RelatedFileBackup { get; }
+        internal string Checksum { get; }
+        internal bool HasAfterValue { get; }
+        internal bool CanCopy => SnapshotKind != "Value" || HasOriginalValue;
+        internal bool CanRestoreOriginal => SnapshotKind switch
+        {
+            "CreatedTree" => RegistryTreeOperations.CanUndoCreation(FilePath),
+            // A failed edit can still have written a known value. RestoreValue compares it again.
+            "Value" => State == "Completed" || (State == "Failed" && HasAfterValue),
+            "Tree" => State == "Completed" && (Operation == "Move" || Operation == "Delete"),
+            _ => false
+        };
+
         internal RegistryBackupInfo(string file, DateTime createdUtc, string operation, string source,
-            string destination, RegistryView view, string state, string error, string snapshotKind, string valueName, bool hasOriginalValue, string relatedFileBackup)
+            string destination, RegistryView view, string state, string error, string snapshotKind, string valueName,
+            bool hasOriginalValue, string relatedFileBackup, bool hasAfterValue, string checksum)
         {
             FilePath = file; CreatedUtc = createdUtc; Operation = operation; Source = source;
             Destination = destination; View = view; State = state; Error = error;
             SnapshotKind = snapshotKind; ValueName = valueName; HasOriginalValue = hasOriginalValue;
             RelatedFileBackup = relatedFileBackup;
+            HasAfterValue = hasAfterValue;
+            Checksum = checksum;
         }
     }
 

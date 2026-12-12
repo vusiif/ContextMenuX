@@ -59,7 +59,7 @@ namespace ContextMenuX.Methods
                 Snapshot snapshot = ReadSnapshot(backup);
                 if(snapshot.SchemaVersion == 2) return RestoreDirectorySnapshot(backup, snapshot);
                 Result result = ReadChecked<Result>(backup + ".result.json");
-                if(result.After == null || !snapshot.Before.Select(f => f.Path).SequenceEqual(result.After.Select(f => f.Path), StringComparer.OrdinalIgnoreCase))
+                if(!HasFileResult(snapshot, result))
                     throw new InvalidDataException("缺少可信的操作后文件清单，不能原位恢复；可以提取备份副本。");
                 ValidateStates(result.After);
                 FileState[] current = snapshot.Before.Select(f => Capture(f.Path)).ToArray();
@@ -109,6 +109,10 @@ namespace ContextMenuX.Methods
         }
 
         public static Snapshot Inspect(string backup) => ReadSnapshot(backup);
+        static bool HasFileResult(Snapshot snapshot, Result result) =>
+            result?.State is "Completed" or "Failed" && result.After != null
+            && snapshot.Before.Select(f => f.Path).SequenceEqual(result.After.Select(f => f.Path), StringComparer.OrdinalIgnoreCase);
+
         public static bool CanRestore(string backup)
         {
             try
@@ -116,7 +120,7 @@ namespace ContextMenuX.Methods
                 Snapshot snapshot = ReadSnapshot(backup);
                 Result result = ReadChecked<Result>(backup + ".result.json");
                 if(snapshot.SchemaVersion == 2) return ValidDirectoryAfter(snapshot, result);
-                if(result.After == null || !snapshot.Before.Select(f => f.Path).SequenceEqual(result.After.Select(f => f.Path), StringComparer.OrdinalIgnoreCase)) return false;
+                if(!HasFileResult(snapshot, result)) return false;
                 ValidateStates(result.After);
                 return true;
             }

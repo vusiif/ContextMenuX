@@ -113,6 +113,7 @@ namespace ContextMenuX.Controls
                         if(AppMessageBox.Show("将数据恢复到以下新位置，不覆盖已有项，也不自动还原 Owner/DACL。\r\n"
                             + target.Text + "\r\n是否继续？", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
                         RegistryBackupInfo info = RegistryTreeOperations.InspectBackup(file.FileName);
+                        RegistryTreeOperations.CheckCopyTarget(info, target.Text);
                         var operations = new RegistryTreeOperations(backups, info.View);
                         if(info.SnapshotKind == "Value") operations.RestoreValueToNewKey(file.FileName, target.Text);
                         else operations.RestoreData(file.FileName, target.Text);

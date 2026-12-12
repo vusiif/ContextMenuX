@@ -106,10 +106,9 @@ namespace ContextMenuX.Controls
         void SelectEntry()
         {
             RegistryBackupInfo info = Selected;
-            restore.Enabled = info != null && (info.SnapshotKind != "Value" || info.HasOriginalValue);
+            restore.Enabled = info?.CanCopy == true;
             restoreOriginal.Text = info?.SnapshotKind == "CreatedTree" ? "撤销新建菜单…" : "恢复到原位置…";
-            restoreOriginal.Enabled = info != null && (info.SnapshotKind == "CreatedTree" ? RegistryTreeOperations.CanUndoCreation(info.FilePath)
-                : info.SnapshotKind == "Value" || info.Operation == "Move" || info.Operation == "Delete");
+            restoreOriginal.Enabled = info?.CanRestoreOriginal == true;
             if(info == null)
             {
                 details.Text = history.SelectedItems.Count == 0 ? "" : history.SelectedItems[0].Tag?.ToString();
@@ -123,6 +122,12 @@ namespace ContextMenuX.Controls
                 + (info.SnapshotKind == "CreatedTree" ? "\r\n创建前：目标不存在。撤销将删除未被改变的新菜单；复制到新位置使用创建计划中的数据。"
                     + "\r\n自动撤销还需要校验创建完成记录及当前数据/权限。" : "")
                 + "\r\n数据与 SHA256 校验通过；状态文件不包含在此校验中。"
+                + (info.State != "Completed" && !restoreOriginal.Enabled
+                    ? "\r\n未确认操作已完成，无法原位恢复。请核对现场和操作历史。"
+                    : "")
+                + (info.State == "Failed" && info.SnapshotKind == "Value" && restoreOriginal.Enabled
+                    ? "\r\n原操作失败，可能已写入。请核对来源，只有当前值仍匹配计划结果才会执行还原。"
+                    : "")
                 + (string.IsNullOrEmpty(info.RelatedFileBackup) ? "" : "\r\n关联文件快照（独立校验和恢复）：" + info.RelatedFileBackup
                     + "\r\n请先撤销注册表菜单，再从文件历史核对恢复脚本。撤销菜单不会自动恢复文件。")
                 + (string.IsNullOrEmpty(info.Error) ? "" : "\r\n记录的错误：" + info.Error);
@@ -154,19 +159,40 @@ namespace ContextMenuX.Controls
                 if(AppMessageBox.Show("恢复以下位置：\r\n" + destination + "\r\n视图：" + info.View
                     + (info.SnapshotKind == "Value" ? "\r\n值：" + (info.ValueName.Length == 0 ? "(默认)" : info.ValueName) : "")
                     + "\r\n" + condition + "\r\n不恢复 Owner/DACL。写入菜单路径可能立即影响资源管理器。\r\n是否继续？", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+                CheckSelection(info, original, destination);
                 var operations = new RegistryTreeOperations(backupDirectory, info.View);
-                if(info.SnapshotKind == "CreatedTree" && original) operations.UndoCreation(info.FilePath);
+                string receipt;
+                if(info.SnapshotKind == "CreatedTree" && original) receipt = operations.UndoCreation(info.FilePath);
                 else if(info.SnapshotKind == "Value")
                 {
-                    if(original) operations.RestoreValue(info.FilePath);
-                    else operations.RestoreValueToNewKey(info.FilePath, destination);
+                    receipt = original ? operations.RestoreValue(info.FilePath)
+                        : operations.RestoreValueToNewKey(info.FilePath, destination);
                 }
-                else operations.RestoreData(info.FilePath, destination);
+                else receipt = operations.RestoreData(info.FilePath, destination);
                 ReloadHistory();
-                AppMessageBox.Show((info.SnapshotKind == "CreatedTree" && original ? "新建菜单已撤销（或原项已不存在）：\r\n" : "数据恢复完成：\r\n") + destination, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                AppMessageBox.Show(ResultMessage(info.SnapshotKind == "CreatedTree" && original, receipt) + "\r\n" + destination,
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
-            catch(Exception exception) { AppMessageBox.Show("恢复未完成。\r\n" + exception.Message); }
+            catch(Exception exception)
+            {
+                ReloadHistory();
+                AppMessageBox.Show("恢复未完成。\r\n" + exception.Message);
+            }
         }
+
+        static void CheckSelection(RegistryBackupInfo selected, bool original, string destination)
+        {
+            var current = RegistryTreeOperations.InspectBackup(selected.FilePath);
+            if(current.Checksum != selected.Checksum || current.State != selected.State)
+                throw new IOException("快照或记录状态已变化，请重新选择。");
+            if(original ? !current.CanRestoreOriginal : !current.CanCopy)
+                throw new IOException("此记录不支持所选恢复方式，请核对操作历史。");
+            if(!original) RegistryTreeOperations.CheckCopyTarget(current, destination);
+        }
+
+        static string ResultMessage(bool undo, string receipt) => receipt == null
+            ? (undo ? "原菜单已不存在，本次未删除任何项。" : "当前值已与快照一致，本次未写入。")
+            : (undo ? "新建菜单已撤销。" : "数据恢复完成。");
 
         static string OperationText(string operation) => operation switch
         { "Copy" => "复制", "Move" => "移动", "Delete" => "删除", "RestoreData" => "恢复数据", "CreateTree" => "新建菜单",

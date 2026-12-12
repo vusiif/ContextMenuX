@@ -47,10 +47,20 @@ namespace ContextMenuX.Controls
             history.SelectedIndexChanged += (s, e) => SelectEntry();
             restore.Click += (s, e) =>
             {
-                if(Selected == null) return;
+                string selected = Selected;
+                if(selected == null) return;
                 if(AppMessageBox.Show("将还原此操作涉及的文件内容、存在状态、属性和时间，包括 desktop.ini。\n不覆盖外部修改，不还原 ACL；失败可能保留部分结果。\n请先关闭相关文件，确认继续？", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
-                try { new FileOperations(backups).Restore(Selected); Reload(); AppMessageBox.Show("文件恢复完成，请刷新菜单页面。", MessageBoxButtons.OK, MessageBoxIcon.Information); }
-                catch(Exception error) { AppMessageBox.Show(error.Message); }
+                try
+                {
+                    string receipt = new FileOperations(backups).Restore(selected);
+                    Reload();
+                    AppMessageBox.Show(ResultMessage(receipt), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+                catch(Exception error)
+                {
+                    Reload();
+                    AppMessageBox.Show("恢复未完成。\r\n" + error.Message);
+                }
             };
             extract.Click += (s, e) =>
             {
@@ -65,6 +75,8 @@ namespace ContextMenuX.Controls
             Reload();
         }
         string Selected => history.SelectedItems.Count == 1 ? history.SelectedItems[0].Tag as string : null;
+        static string ResultMessage(string receipt) => receipt == null
+            ? "文件或目录已与快照一致，本次未写入。" : "文件恢复完成，请刷新菜单页面。";
         void Reload()
         {
             history.Items.Clear();
@@ -99,7 +111,7 @@ namespace ContextMenuX.Controls
                 var info = FileOperations.Inspect(Selected);
                 string status = FileOperations.Status(Selected);
                 extract.Enabled = true;
-                restore.Enabled = (status == "Completed" || status == "Failed") && FileOperations.CanRestore(Selected);
+                restore.Enabled = FileOperations.CanRestore(Selected);
                 details.Text = "操作：" + OperationText(info.Operation) + "\r\n记录状态：" + StateText(status) + "\r\n快照：" + Selected + "\r\n\r\n修改前文件：\r\n"
                     + string.Join("\r\n", info.Before.Select(f => f.Path + (f.Exists ? "  [" + (f.IsDirectory ? "目录" : f.Data.Length + " bytes") + "; " + f.Attributes + "]" : "  [不存在]")));
             }
