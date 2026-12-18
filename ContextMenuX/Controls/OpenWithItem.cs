@@ -58,24 +58,32 @@ namespace ContextMenuX.Controls
                 if(string.IsNullOrEmpty(name)) name = Path.GetFileName(ItemFilePath);
                 return name;
             }
-            set
+            set => BeginTextEdit(out _)(value);
+        }
+
+        public Action<string> BeginTextEdit(out string initial)
+        {
+            var edit = RegistryEx.BeginValueEdit(AppPath, "FriendlyAppName");
+            initial = edit.Text ?? Text;
+            return value =>
             {
-                RegistryEx.SetValue(AppPath, "FriendlyAppName", value);
-                this.Text = ResourceString.GetDirectString(value);
-            }
+                RegistryEx.SaveEdits(edit.TextChange(AppPath, value));
+                Text = ResourceString.GetDirectString(value);
+            };
         }
 
         public string ItemCommand
         {
-            get => Registry.GetValue(RegPath, "", null)?.ToString();
-            set
-            {
-                if(ObjectPath.ExtractFilePath(value) != ItemFilePath)
-                {
-                    AppMessageBox.Show(AppString.Message.CannotChangePath);
-                }
-                else RegistryEx.SetValue(RegPath, "", value);
-            }
+            get => RegistryEx.ReadRawText(RegPath, "");
+            set => SaveCommand(value, BeginCommandEdit());
+        }
+
+        public RegistryTreeOperations.ValueEdit BeginCommandEdit() => RegistryEx.BeginValueEdit(RegPath, "");
+        public void SaveCommand(string command, RegistryTreeOperations.ValueEdit edit)
+        {
+            if(!string.Equals(ObjectPath.ExtractFilePath(command), ItemFilePath, StringComparison.OrdinalIgnoreCase))
+                throw new IOException(AppString.Message.CannotChangePath);
+            RegistryEx.SaveEdits(edit.TextChange(RegPath, command));
         }
 
         public bool ItemVisible

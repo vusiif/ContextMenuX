@@ -21,10 +21,16 @@ namespace ContextMenuX.Methods
         public static string GetDirectString(string resStr)
         {
             if(string.IsNullOrEmpty(resStr)) return string.Empty;
-            if(resStr[0] != '@' && resStr.Length < 1024 && !resStr.Contains('\0')) return resStr;
-            StringBuilder outBuff = new StringBuilder(1024);
-            SHLoadIndirectString(resStr, outBuff, 1024, IntPtr.Zero);
-            return outBuff.ToString();
+            if(resStr.Contains('\0')) return string.Empty;
+            if(resStr[0] != '@') return resStr;
+            for(int capacity = 1024; capacity <= 65536; capacity *= 2)
+            {
+                StringBuilder outBuff = new StringBuilder(capacity);
+                int result = SHLoadIndirectString(resStr, outBuff, (uint)capacity, IntPtr.Zero);
+                if(result == 0 && outBuff.Length < capacity - 1) return outBuff.ToString();
+                if(result != 0 && result != unchecked((int)0x8007007A)) break;
+            }
+            return string.Empty;
         }
 
         public static readonly string OK = GetDirectString("@shell32.dll,-9752");

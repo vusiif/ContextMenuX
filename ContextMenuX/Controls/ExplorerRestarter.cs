@@ -21,8 +21,12 @@ namespace ContextMenuX.Controls
             HideHandler += HideNotice;
             BtnRestart.MouseDown += (sender, e) =>
             {
-                ExternalProgram.RestartExplorer();
-                this.Visible = false;
+                try
+                {
+                    ExternalProgram.RestartExplorer();
+                    this.Visible = false;
+                }
+                catch(Exception error) { AppMessageBox.Show(error.Message); }
             };
         }
 
@@ -31,9 +35,9 @@ namespace ContextMenuX.Controls
             get => base.Visible;
             set
             {
-                bool flag = base.Visible != value && this.Parent != null;
+                bool resize = base.Visible != value && Parent is Form { WindowState: FormWindowState.Normal };
                 base.Visible = value;
-                if(flag) this.Parent.Height += value ? Height : -Height;
+                if(resize) Parent.Height += value ? Height : -Height;
             }
         }
 

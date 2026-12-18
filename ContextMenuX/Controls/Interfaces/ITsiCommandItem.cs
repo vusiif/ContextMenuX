@@ -7,6 +7,8 @@ namespace ContextMenuX.Controls.Interfaces
     interface ITsiCommandItem
     {
         string ItemCommand { get; set; }
+        RegistryTreeOperations.ValueEdit BeginCommandEdit();
+        void SaveCommand(string command, RegistryTreeOperations.ValueEdit edit);
         ChangeCommandMenuItem TsiChangeCommand { get; set; }
     }
 
@@ -20,8 +22,9 @@ namespace ContextMenuX.Controls.Interfaces
             {
                 try
                 {
-                    string command = ChangeCommand(item.ItemCommand, (item as ITsiRegPathItem)?.RegPath);
-                    if(command != null) item.ItemCommand = command;
+                    var edit = item.BeginCommandEdit();
+                    string command = ChangeCommand(edit.Text, (item as ITsiRegPathItem)?.RegPath);
+                    if(command != null && command != edit.Text) item.SaveCommand(command, edit);
                 }
                 catch(System.Exception exception) { AppMessageBox.Show(exception.Message); }
             };

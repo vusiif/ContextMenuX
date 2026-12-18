@@ -59,11 +59,13 @@ namespace ContextMenuX.Controls
             set
             {
                 regPath = value;
+                RequireDefault = GuidEx.TryParse(DefaultValue, out _);
                 this.Text = this.ItemText;
                 this.SetOwnedImage(GuidInfo.CloneImage(Guid));
             }
         }
 
+        internal bool RequireDefault { get; private set; }
         public Guid Guid { get; set; }
         public string ValueName => null;
         public string SearchText => Text;
@@ -96,7 +98,7 @@ namespace ContextMenuX.Controls
             {
                 if(value == ItemVisible) return;
                 string destination = BackupPath;
-                RegistryEx.MoveHandler(RegPath, destination, Guid);
+                RegistryEx.MoveHandler(RegPath, destination, Guid, RequireDefault);
                 RegPath = destination;
             }
         }
@@ -140,7 +142,7 @@ namespace ContextMenuX.Controls
 
         public void DeleteMe()
         {
-            RegistryEx.DeleteHandler(RegPath, Guid);
+            RegistryEx.DeleteHandler(RegPath, Guid, RequireDefault);
         }
     }
 }

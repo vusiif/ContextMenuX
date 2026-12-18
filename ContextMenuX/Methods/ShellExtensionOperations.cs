@@ -56,18 +56,18 @@ namespace ContextMenuX.Methods
             }
         }
 
-        internal string DeleteHandler(string path, Guid guid) =>
-            DeleteChecked(path, true, tree => MatchesHandler(tree, RegistryEx.GetKeyName(path), guid));
+        internal string DeleteHandler(string path, Guid guid, bool requireDefault = false) =>
+            DeleteChecked(path, true, tree => MatchesHandler(tree, RegistryEx.GetKeyName(path), guid, requireDefault));
 
-        internal string MoveHandler(string source, string destination, Guid guid) =>
-            Transfer(source, destination, true, false, tree => MatchesHandler(tree, RegistryEx.GetKeyName(source), guid));
+        internal string MoveHandler(string source, string destination, Guid guid, bool requireDefault = false) =>
+            Transfer(source, destination, true, false, tree => MatchesHandler(tree, RegistryEx.GetKeyName(source), guid, requireDefault));
 
-        static bool MatchesHandler(Tree tree, string name, Guid expected)
+        static bool MatchesHandler(Tree tree, string name, Guid expected, bool requireDefault)
         {
             Value value = tree.Values.FirstOrDefault(item => item.Name == "");
             string text = value == null ? null : Decode(value)?.ToString();
             if(value?.Kind == RegistryValueKind.ExpandString) text = Environment.ExpandEnvironmentVariables(text);
-            if(!GuidEx.TryParse(text, out Guid guid)) GuidEx.TryParse(name, out guid);
+            if(!GuidEx.TryParse(text, out Guid guid) && !requireDefault) GuidEx.TryParse(name, out guid);
             return guid != Guid.Empty && guid == expected;
         }
 

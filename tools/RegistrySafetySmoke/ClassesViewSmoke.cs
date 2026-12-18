@@ -39,6 +39,8 @@ internal static class ClassesViewSmoke
             Check(Exists(user, relative + verb) && !Directory.Exists(other.BackupDirectory),
                 "Wrong-view creation undo is rejected before touching the registration");
             var info = RegistryTreeOperations.InspectBackup(created);
+            Check(ops.Move(logical + verb, physical) == null && ops.Move(physical, logical + verb) == null,
+                "Moving between logical and physical aliases is a no-op in either direction");
             using(var key = merged.OpenSubKey(name + verb + @"\command"))
                 Check(info.Source == physical && info.View == view && (string?)key?.GetValue("") == command && !Exists(machine, relative),
                     "HKCR creation resolves to user Classes and is visible through the requested merged view");
@@ -63,6 +65,7 @@ internal static class ClassesViewSmoke
 
             if(view == RegistryView.Registry64)
             {
+                using(var owner = user.OpenSubKey(relative, true)!) ValueEditorSmoke.CheckNewMenuName(owner, name, Check);
                 var itemType = typeof(RegistryTreeOperations).Assembly.GetType("ContextMenuX.Controls.ShellItem", true)!;
                 using var item = (Control)Activator.CreateInstance(itemType, logical + verb)!;
                 var visible = itemType.GetProperty("ItemVisible")!;

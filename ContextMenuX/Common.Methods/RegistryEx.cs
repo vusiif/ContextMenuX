@@ -36,6 +36,8 @@ namespace ContextMenuX.Methods
         }
 
         public static void MoveTo(string srcPath, string dstPath) => Operations().Move(srcPath, dstPath);
+        internal static (string First, string Second) SwapSubmenus(string first, string second, string firstStamp, string secondStamp) =>
+            Operations().SwapSubmenus(first, second, firstStamp, secondStamp);
 
         private static void CheckMatchingViews(RegistryKey source, RegistryKey destination)
         {
@@ -75,6 +77,17 @@ namespace ContextMenuX.Methods
         public static void SetValue(string regPath, string valueName, object value, RegistryValueKind kind = RegistryValueKind.Unknown) =>
             Operations().SetValue(regPath, valueName, value, kind);
 
+        internal static string ReadRawText(string path, string name)
+        {
+            using var key = GetRegistryKey(path);
+            return key?.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+        }
+
+        internal static RegistryTreeOperations.ValueEdit BeginValueEdit(string path, string name, bool requireKey = true) =>
+            Operations().BeginValueEdit(path, name, requireKey);
+
+        internal static void SaveEdits(params RegistryTreeOperations.ValueChange[] changes) => Operations().SaveEdits(changes);
+
         public static void CreateShellNew(string extensionPath, string openMode, byte[] data) =>
             Operations().CreateShellNew(extensionPath, openMode, data);
 
@@ -97,10 +110,24 @@ namespace ContextMenuX.Methods
         internal static void SetExtensionBlocked(string[] paths, string name, bool blocked) =>
             Operations().SetExtensionBlocked(paths[0], paths[1], name, blocked);
 
-        internal static void MoveHandler(string source, string destination, Guid guid) =>
-            Operations().MoveHandler(source, destination, guid);
+        internal static Action PrepareUnblock(string[] paths, string name) =>
+            Operations().PrepareUnblock(paths[0], paths[1], name);
 
-        internal static void DeleteHandler(string path, Guid guid) => Operations().DeleteHandler(path, guid);
+        internal static string RegistrationStamp(string path) => Operations().RegistrationStamp(path);
+
+        internal static RegistryTreeOperations.ShellNewConflict CompareShellNew(string path) =>
+            Operations().CompareShellNew(path);
+
+        internal static RegistryTreeOperations.ShellNewName InspectShellNewName(string extensionPath, string path) =>
+            Operations().InspectShellNewName(extensionPath, path);
+
+        internal static Action PrepareDeletion(string path, string loadedStamp, Guid? handler, bool requireDefault, out string physicalPath) =>
+            Operations().PrepareDeletion(path, loadedStamp, handler, requireDefault, out physicalPath);
+
+        internal static void MoveHandler(string source, string destination, Guid guid, bool requireDefault) =>
+            Operations().MoveHandler(source, destination, guid, requireDefault);
+
+        internal static void DeleteHandler(string path, Guid guid, bool requireDefault) => Operations().DeleteHandler(path, guid, requireDefault);
 
         public static bool IsShellExtensionVisible(string path, Guid guid) => Operations().IsShellExtensionVisible(path, guid);
         public static void SetShellExtensionVisible(string path, string name, Guid guid, bool visible) => Operations().SetShellExtensionVisible(path, name, guid, visible);
@@ -116,16 +143,17 @@ namespace ContextMenuX.Methods
         /// <param name="subRegPath">不包含根项的注册表路径</param>
         public static void GetRootAndSubRegPath(string regPath, out RegistryKey root, out string subRegPath)
         {
+            if(string.IsNullOrWhiteSpace(regPath)) throw new ArgumentException("注册表路径为空。", nameof(regPath));
             string rootPath;
             int index = regPath.IndexOf('\\');
             if(index > 0)
             {
-                rootPath = regPath.Substring(0, index).ToUpper();
+                rootPath = regPath.Substring(0, index).ToUpperInvariant();
                 subRegPath = regPath.Substring(index + 1);
             }
             else
             {
-                rootPath = regPath;
+                rootPath = regPath.ToUpperInvariant();
                 subRegPath = string.Empty;
             }
             switch(rootPath)
@@ -151,7 +179,7 @@ namespace ContextMenuX.Methods
                     root = Registry.CurrentConfig;
                     break;
                 default:
-                    throw new ArgumentNullException(regPath);
+                    throw new ArgumentException("无法识别注册表根项。", nameof(regPath));
             }
         }
 

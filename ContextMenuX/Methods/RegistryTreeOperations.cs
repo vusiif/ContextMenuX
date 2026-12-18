@@ -74,7 +74,8 @@ namespace ContextMenuX.Methods
                 throw new IOException("新位置不能与原位置相同。请核对操作状态后使用原位恢复。");
         }
 
-        private string Transfer(string source, string destination, bool move, bool allowExistingEmpty = false, Func<Tree, bool> expectedSource = null)
+        private string Transfer(string source, string destination, bool move, bool allowExistingEmpty = false,
+            Func<Tree, bool> expectedSource = null, bool requireSamePermissions = false)
         {
             lock(Gate)
             {
@@ -93,13 +94,15 @@ namespace ContextMenuX.Methods
                 {
                     if(Exists(destination))
                     {
-                        if(!allowExistingEmpty) throw new IOException("目标注册表项已存在，未覆盖。");
                         physicalDestination = ResolveSource(destination);
+                        if(move && physicalSource.Equals(physicalDestination, StringComparison.OrdinalIgnoreCase)) return null;
+                        if(!allowExistingEmpty) throw new IOException("目标注册表项已存在，未覆盖。");
                     }
                     else physicalDestination = (Parse(physicalSource).Hive == RegistryHive.CurrentUser
                             ? @"HKEY_CURRENT_USER\Software\Classes\" : @"HKEY_LOCAL_MACHINE\Software\Classes\")
                             + Parse(destination).SubPath;
                 }
+                if(move && physicalSource.Equals(physicalDestination, StringComparison.OrdinalIgnoreCase)) return null;
                 RejectOverlap(physicalSource, physicalDestination);
                 bool destinationExisted = Exists(physicalDestination);
                 if(destinationExisted)
@@ -109,7 +112,7 @@ namespace ContextMenuX.Methods
                         if(existing.ValueCount != 0 || existing.SubKeyCount != 0) throw new IOException("目标不是空注册表项，未覆盖。");
                 }
                 Tree tree = Capture(physicalSource);
-                if(expectedSource != null && !expectedSource(tree)) throw new IOException("源处理程序标识已变化，未移动或复制。");
+                if(expectedSource != null && !expectedSource(tree)) throw new IOException("源数据或标识已变化，未移动或复制。");
                 Backup backup = new Backup { Operation = move ? "Move" : "Copy", Source = physicalSource,
                     Destination = physicalDestination, LogicalDestination = destination, DestinationExistedEmpty = destinationExisted,
                     LogicalSource = source, View = View, Tree = tree };
@@ -121,7 +124,10 @@ namespace ContextMenuX.Methods
                         if(target == null || target.ValueCount != 0 || target.SubKeyCount != 0) throw new IOException("目标状态已变化，未写入。");
                         WriteTree(target, tree);
                     }
-                    if(!SameData(tree, Capture(physicalDestination))) throw new IOException("目标数据校验失败。");
+                    Tree copied = Capture(physicalDestination);
+                    if(!SameData(tree, copied)) throw new IOException("目标数据校验失败。");
+                    if(requireSamePermissions && !SameSnapshot(tree, copied))
+                        throw new IOException("目标子菜单权限与来源不同，已保留原项。请核对复制位置：" + physicalDestination);
                     SaveState(file, "DestinationVerified", null);
                     if(move)
                     {
@@ -140,9 +146,78 @@ namespace ContextMenuX.Methods
             }
         }
 
+        internal (string First, string Second) SwapSubmenus(string firstPath, string secondPath, string firstStamp, string secondStamp)
+        {
+            lock(Gate)
+            {
+                string first = ResolveSource(Normalize(firstPath));
+                string second = ResolveSource(Normalize(secondPath));
+                string parent = RegistryEx.GetParentPath(first);
+                if(!parent.Equals(RegistryEx.GetParentPath(second), StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("无法交换不同物理目录的子菜单。");
+                RejectOverlap(first, second);
+                string temporary = parent + @"\ContextMenuX-" + Guid.NewGuid().ToString("N");
+                Tree left = Capture(first), right = Capture(second);
+                if(firstStamp != RegistrationStamp(first, left) || secondStamp != RegistrationStamp(second, right))
+                    throw new IOException("子菜单在加载后发生变化，请重新打开核对。");
+                var completed = new Stack<(string From, string To, Tree Expected)>();
+                void MoveChecked(string source, string target, Tree expected)
+                {
+                    Transfer(source, target, true, false, actual => SameSnapshot(expected, actual), requireSamePermissions: true);
+                    Tree moved = Capture(target);
+                    if(!SameSnapshot(expected, moved)) throw new IOException("移动后的子菜单已变化。");
+                    completed.Push((target, source, moved));
+                }
+                try
+                {
+                    MoveChecked(first, temporary, left);
+                    Tree staged = completed.Peek().Expected;
+                    MoveChecked(second, first, right);
+                    MoveChecked(temporary, second, staged);
+                    return (RegistrationStamp(second, left), RegistrationStamp(first, right));
+                }
+                catch(Exception error)
+                {
+                    try
+                    {
+                        foreach(var step in completed)
+                            Transfer(step.From, step.To, true, false, current => SameSnapshot(step.Expected, current), requireSamePermissions: true);
+                    }
+                    catch(Exception recovery)
+                    {
+                        throw new IOException("无法安全回退子菜单，请核对临时位置和操作历史。\r\n" + temporary
+                            + "\r\n" + error.Message + "\r\n" + recovery.Message, new AggregateException(error, recovery));
+                    }
+                    throw new IOException("请核对两项及临时位置：" + temporary + "\r\n" + error.Message, error);
+                }
+            }
+        }
+
         public string Delete(string path, bool throwOnMissing = false) => DeleteChecked(path, throwOnMissing, null);
 
-        private string DeleteChecked(string path, bool throwOnMissing, Func<Tree, bool> expectedSource)
+        static string RegistrationStamp(string physical, Tree tree) =>
+            Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { physical, tree })));
+
+        internal string RegistrationStamp(string path)
+        {
+            string source = ResolveSource(Normalize(path));
+            return RegistrationStamp(source, Capture(source));
+        }
+
+        // Bind the confirmation to the exact physical source, data and permissions seen before the prompt.
+        internal Action PrepareDeletion(string path, string loadedStamp, Guid? handler, bool requireDefault, out string physicalPath)
+        {
+            path = Normalize(path);
+            string source = physicalPath = ResolveSource(path);
+            Tree expected = Capture(source);
+            if(loadedStamp != null && loadedStamp != RegistrationStamp(source, expected))
+                throw new IOException("菜单自加载后已变化，请刷新并核对后再删除。");
+            if(handler.HasValue && !MatchesHandler(expected, RegistryEx.GetKeyName(path), handler.Value, requireDefault))
+                throw new IOException("处理程序已变化，请刷新后重试。");
+            return () => DeleteChecked(path, true, tree => SameSnapshot(expected, tree), source);
+        }
+
+        private string DeleteChecked(string path, bool throwOnMissing, Func<Tree, bool> expectedSource, string expectedPath = null)
         {
             lock(Gate)
             {
@@ -153,9 +228,11 @@ namespace ContextMenuX.Methods
                     return null;
                 }
                 string physical = ResolveSource(path);
+                if(expectedPath != null && !physical.Equals(expectedPath, StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("注册表项的实际来源已变化，未删除。");
                 Tree tree = Capture(physical);
                 if(expectedSource != null && !expectedSource(tree))
-                    throw new IOException("源处理程序标识已变化，请刷新核对，未删除。");
+                    throw new IOException("源数据、标识或权限已变化，请刷新核对，未删除。");
                 string file = SaveBackup(new Backup { Operation = "Delete", Source = physical,
                     LogicalSource = path, View = View, Tree = tree });
                 try

@@ -83,6 +83,7 @@ namespace ContextMenuX.Controls
                                     if(extension == ".lnk")
                                     {
                                         File.Copy(targetPath, lnkPath);
+                                        File.SetAttributes(lnkPath, File.GetAttributes(lnkPath) & ~FileAttributes.ReadOnly);
                                         shellLink.Load();
                                     }
                                     else
@@ -141,7 +142,7 @@ namespace ContextMenuX.Controls
             return paths;
         }
 
-        private static bool CanSortPaths(string[] paths)
+        internal static bool CanSortPaths(string[] paths)
         {
             string[] names = paths.Select(Path.GetFileNameWithoutExtension).ToArray();
             return names.All(name => name.Length > 5 && name[0] >= '0' && name[0] <= '9'

@@ -18,7 +18,7 @@ namespace ContextMenuX.Methods
                 if(packageKey == null) return null;
                 foreach(string packageName in packageKey.GetSubKeyNames())
                 {
-                    if(packageName.StartsWith(uwpName, StringComparison.OrdinalIgnoreCase))
+                    if(packageName.StartsWith(uwpName + "_", StringComparison.OrdinalIgnoreCase))
                     {
                         return packageName;
                     }
@@ -38,7 +38,7 @@ namespace ContextMenuX.Methods
         {
             string regPath = GetRegPath(uwpName, guid);
             if(regPath == null) return null;
-            string packageName = GetPackageName(uwpName);
+            string packageName = RegistryEx.GetKeyName(RegistryEx.GetParentPath(RegistryEx.GetParentPath(regPath)));
             using(RegistryKey pKey = RegistryEx.GetRegistryKey($@"{PackagesRegPath}\{packageName}"))
             {
                 if(pKey == null) return null;

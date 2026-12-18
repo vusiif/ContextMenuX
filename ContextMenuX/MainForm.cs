@@ -576,20 +576,32 @@ namespace ContextMenuX
                     "do you need to download another language?",
                     MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
                 {
-                    JumpItem(4, 1);
-                    await languagesBox.ShowLanguageDialogAsync();
+                    try
+                    {
+                        JumpItem(4, 1);
+                        await languagesBox.ShowLanguageDialogAsync();
+                    }
+                    catch(Exception error)
+                    {
+                        if(!IsDisposed && !Disposing) AppMessageBox.Show(error.Message);
+                    }
                 }
             }
         }
 
         private void CloseMainForm()
         {
-            if(explorerRestarter.Visible && AppMessageBox.Show(explorerRestarter.Text,
-                MessageBoxButtons.OKCancel) == DialogResult.OK) ExternalProgram.RestartExplorer();
+            try
+            {
+                if(explorerRestarter.Visible && AppMessageBox.Show(explorerRestarter.Text,
+                    MessageBoxButtons.OKCancel) == DialogResult.OK) ExternalProgram.RestartExplorer();
+            }
+            catch(Exception error) { AppMessageBox.Show(error.Message); }
             this.Opacity = 0;
-            this.WindowState = FormWindowState.Normal;
             explorerRestarter.Visible = false;
-            AppConfig.MainFormSize = this.Size;
+            this.WindowState = FormWindowState.Normal;
+            try { AppConfig.MainFormSize = this.Size; }
+            catch(Exception error) { AppMessageBox.Show("窗口尺寸保存失败。\r\n" + error.Message); }
         }
     }
 }

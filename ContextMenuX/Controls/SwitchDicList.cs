@@ -24,13 +24,17 @@ namespace ContextMenuX.Controls
             item.UseDicChanged += () =>
             {
                 this.UseUserDic = item.UseUserDic;
-                if(FindForm() is MainForm form)
+                if(!IsHandleCreated || IsDisposed) return;
+                BeginInvoke((Action)(() =>
                 {
-                    form.ReloadCurrentPage();
-                    return;
-                }
-                this.ClearItems();
-                this.LoadItems();
+                    if(IsDisposed || Disposing || item.IsDisposed || item.Parent != this || !Visible) return;
+                    if(FindForm() is MainForm form) form.ReloadCurrentPage();
+                    else
+                    {
+                        ClearItems();
+                        LoadItems();
+                    }
+                }));
             };
             this.AddItem(item);
         }

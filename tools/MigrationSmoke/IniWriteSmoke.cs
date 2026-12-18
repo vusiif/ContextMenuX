@@ -16,6 +16,26 @@ internal static class IniWriteSmoke
         try
         {
             string path = Path.Combine(directory, "original.ini");
+            string desktop = Path.Combine(directory, "desktop.ini");
+            new IniWriter(desktop).SetValue("LocalizedFileNames", "test", "example");
+            Check(File.GetAttributes(desktop).HasFlag(FileAttributes.Hidden | FileAttributes.System),
+                "New desktop.ini is published with Hidden and System attributes");
+            string link = Path.Combine(directory, "alias");
+            bool linked = false;
+            try { Directory.CreateSymbolicLink(link, directory); linked = true; }
+            catch(Exception error) when(error is IOException or UnauthorizedAccessException)
+            { Console.WriteLine("SKIP INI directory link: " + error.Message); }
+            if(linked)
+            {
+                try
+                {
+                    bool rejected = false;
+                    try { new IniWriter(Path.Combine(link, "linked.ini")).SetValue("Test", "Key", "bad"); }
+                    catch(IOException) { rejected = true; }
+                    Check(rejected && !File.Exists(Path.Combine(directory, "linked.ini")), "INI saves refuse a linked parent");
+                }
+                finally { Directory.Delete(link); }
+            }
             File.WriteAllText(path, "[General]\nName = Before\n\n[GeneralExtra] ; comment\nName=Unrelated  \n", new UTF8Encoding(false));
             var timestamp = new DateTime(2020, 1, 2, 0, 0, 0, DateTimeKind.Utc);
             File.SetLastWriteTimeUtc(path, timestamp);

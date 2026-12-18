@@ -13,6 +13,9 @@ namespace ContextMenuX.Methods
         internal const string RestartSwitch = "--restart";
         private const string ArgumentSeparator = " |*| ";
         private static readonly Regex Placeholder = new Regex(@"%(?:[0-9LlVvWw](?![\w%])|\*)", RegexOptions.CultureInvariant);
+        private static readonly Regex PathToken = new Regex(Placeholder + @"|%[^%\\/:*?""<>|\r\n]+%", RegexOptions.CultureInvariant);
+
+        internal static bool HasPathSlot(string text) => Placeholder.IsMatch(text);
 
         internal string Encode()
         {
@@ -59,13 +62,21 @@ namespace ContextMenuX.Methods
                 string value = arguments[index++];
                 values.Add(slot, value.Substring(0, value.Length - 1));
             }
-            int rest = commandLine.IndexOf(ArgumentSeparator, StringComparison.Ordinal);
-            if(rest >= 0) values.Add("%*", commandLine.Substring(rest + ArgumentSeparator.Length));
+            if(Fields().Any(text => text.Contains("%*", StringComparison.Ordinal)))
+            {
+                int rest = commandLine.IndexOf(ArgumentSeparator, StringComparison.Ordinal);
+                if(rest >= 0) values.Add("%*", commandLine.Substring(rest + ArgumentSeparator.Length));
+                else if(commandLine.EndsWith(ArgumentSeparator.TrimEnd(), StringComparison.Ordinal)) values.Add("%*", "");
+                else throw new FormatException("The shell argument separator is missing.");
+            }
 
             string ExpandField(string text) => Placeholder.Replace(text, match =>
                 values.TryGetValue(match.Value, out string value) ? value : match.Value);
-            return new ShellCommand(ExpandField(FileName), ExpandField(Arguments), ExpandField(Verb),
-                WindowStyle, ExpandField(Directory));
+            // Expand only template paths. Never reinterpret percent signs in Explorer-supplied data.
+            string ExpandPath(string text) => PathToken.Replace(text, match =>
+                values.TryGetValue(match.Value, out string value) ? value : Environment.ExpandEnvironmentVariables(match.Value));
+            return new ShellCommand(ExpandPath(FileName), ExpandField(Arguments), ExpandField(Verb),
+                WindowStyle, ExpandPath(Directory));
         }
 
         private string[] GetPathSlots() =>

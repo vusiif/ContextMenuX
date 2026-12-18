@@ -14,7 +14,9 @@ namespace ContextMenuX.Controls
             this.ForeColor = Color.FromArgb(80, 80, 80);
             this.BackColor = Color.FromArgb(250, 250, 250);
             this.StartPosition = FormStartPosition.CenterScreen;
-            this.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+            var applicationIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+            this.Icon = applicationIcon;
+            Disposed += (_, _) => applicationIcon?.Dispose();
             this.Controls.AddRange(new Control[] { MainBody, SideBar, StatusBar, ToolBar });
             SideBar.Resize += (sender, e) => this.OnResize(null);
             this.ClientSize = new Size(850, 610).DpiZoom();
@@ -86,6 +88,7 @@ namespace ContextMenuX.Controls
 
             this.SuspendLayout();
             MainBody.SuspendLayout();
+            Control focused = MainBody.ContainsFocus ? ActiveControl : null;
             try
             {
                 this.Controls.Remove(MainBody);
@@ -109,6 +112,8 @@ namespace ContextMenuX.Controls
                 {
                     if(!MainBody.IsDisposed) MainBody.ResumeLayout();
                     if(!this.IsDisposed) this.ResumeLayout();
+                    if(!IsDisposed && !Disposing && focused?.CanSelect == true && MainBody.Contains(focused))
+                        ActiveControl = focused;
                 }
             }
         }

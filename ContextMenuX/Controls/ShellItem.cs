@@ -214,55 +214,51 @@ namespace ContextMenuX.Controls
                 }
                 return KeyName;
             }
-            set
+            set => BeginTextEdit(out _)(value);
+        }
+
+        public Action<string> BeginTextEdit(out string initial)
+        {
+            var edit = RegistryEx.BeginValueEdit(RegPath, "MUIVerb");
+            initial = edit.Text ?? Text;
+            return value =>
             {
-                //MUIVerb长度不可超过80,超过80系统会隐藏该菜单项目
-                if(ResourceString.GetDirectString(value).Length >= 80)
+                string display = ResourceString.GetDirectString(value);
+                if(display.Length >= 80)
                 {
                     AppMessageBox.Show(AppString.Message.TextLengthCannotExceed80);
+                    return;
                 }
-                else
-                {
-                    RegistryEx.SetValue(RegPath, "MUIVerb", value);
-                    this.Text = ResourceString.GetDirectString(value);
-                }
-            }
+                RegistryEx.SaveEdits(edit.TextChange(RegPath, value));
+                Text = display;
+            };
         }
 
         public string ItemCommand
         {
-            get
-            {
-                if(IsMultiItem) return null;
-                else return Registry.GetValue(CommandPath, "", null)?.ToString();
-            }
-            set
-            {
-                if(!TryProtectOpenItem()) return;
-                RegistryEx.SetValue(CommandPath, "", value);
-                if(!this.HasIcon) RefreshIcon();
-            }
+            get => IsMultiItem ? null : RegistryEx.ReadRawText(CommandPath, "");
+            set => SaveCommand(value, BeginCommandEdit());
         }
 
-        private bool HasLUAShield
+        public RegistryTreeOperations.ValueEdit BeginCommandEdit() => RegistryEx.BeginValueEdit(CommandPath, "", false);
+        public void SaveCommand(string command, RegistryTreeOperations.ValueEdit edit)
         {
-            get => Registry.GetValue(RegPath, "HasLUAShield", null) != null;
-            set
-            {
-                if(value) RegistryEx.SetValue(RegPath, "HasLUAShield", "");
-                else RegistryEx.DeleteValue(RegPath, "HasLUAShield");
-            }
+            if(!TryProtectOpenItem()) return;
+            using var parent = RegistryEx.GetRegistryKey(RegPath);
+            if(parent == null || IsMultiItem) throw new IOException("菜单已消失或改为子菜单，请刷新后重试。");
+            RegistryEx.SaveEdits(edit.TextChange(CommandPath, command));
+            if(!HasIcon) RefreshIcon();
         }
+
+        private bool HasLUAShield => Registry.GetValue(RegPath, "HasLUAShield", null) != null;
 
         public string IconLocation
         {
-            get => Registry.GetValue(RegPath, "Icon", null)?.ToString();
-            set
-            {
-                if(value != null) RegistryEx.SetValue(RegPath, "Icon", value);
-                else RegistryEx.DeleteValue(RegPath, "Icon");
-            }
+            get => RegistryEx.ReadRawText(RegPath, "Icon");
+            set => RegistryEx.SaveEdits(RegistryEx.BeginValueEdit(RegPath, "Icon").TextChange(RegPath, value));
         }
+
+        public Action<string, int> BeginIconEdit() => ChangeIconMenuItem.EditRegistryIcon(() => RegPath, "Icon");
 
         public string IconPath { get; set; }
         public int IconIndex { get; set; }
@@ -379,7 +375,7 @@ namespace ContextMenuX.Controls
             details.DropDownItems.AddRange(new ToolStripItem[] { TsiSearch, new ToolStripSeparator(),
                 TsiChangeCommand, TsiFileProperties, TsiFileLocation, TsiRegLocation, TsiRegExport, TsiClsidLocation});
 
-            TsiDeleteIcon.Click += (sender, e) => DeleteIcon();
+            TsiDeleteIcon.Click += (sender, e) => UpdateIcon(DeleteIcon);
             TsiSetTop.Click += (sender, e) => this.ItemPosition = Positions.Top;
             TsiSetBottom.Click += (sender, e) => this.ItemPosition = Positions.Bottom;
             TsiDefault.Click += (sender, e) => this.ItemPosition = Positions.Default;
@@ -398,7 +394,7 @@ namespace ContextMenuX.Controls
             };
             TsiClsidLocation.Click += (sender, e) => ExternalProgram.JumpRegEdit(GuidInfo.GetClsidPath(Guid), null, AppConfig.OpenMoreRegedit);
             ContextMenuStrip.Opening += (sender, e) => RefreshMenuItem();
-            TsiShieldIcon.Click += (sender, e) => UseShieldIcon();
+            TsiShieldIcon.Click += (sender, e) => UpdateIcon(UseShieldIcon);
         }
 
         private void RefreshIcon()
@@ -414,16 +410,28 @@ namespace ContextMenuX.Controls
             SetOwnedImage((bitmap ?? AppImage.NotFound)?.ToTransparent());
         }
 
+        private void UpdateIcon(Action change)
+        {
+            try { change(); }
+            catch(Exception error) { AppMessageBox.Show("图标修改未完成，请刷新核对。\r\n" + error.Message); }
+        }
+
         private void DeleteIcon()
         {
-            this.IconLocation = null;
-            this.HasLUAShield = false;
+            var icon = RegistryEx.BeginValueEdit(RegPath, "Icon");
+            var shield = RegistryEx.BeginValueEdit(RegPath, "HasLUAShield");
+            RegistryEx.SaveEdits(icon.TextChange(RegPath, null), shield.TextChange(RegPath, null));
             RefreshIcon();
         }
 
         private void UseShieldIcon()
         {
-            bool flag = this.HasLUAShield = TsiShieldIcon.Checked = !TsiShieldIcon.Checked;
+            bool flag = !TsiShieldIcon.Checked;
+            var shield = RegistryEx.BeginValueEdit(RegPath, "HasLUAShield");
+            if((shield.Before != null) != TsiShieldIcon.Checked)
+                throw new IOException("盾牌图标设置已变化，请刷新后重试。");
+            RegistryEx.SaveEdits(shield.TextChange(RegPath, flag ? "" : null));
+            TsiShieldIcon.Checked = flag;
             if(IconLocation == null)
             {
                 if(flag)

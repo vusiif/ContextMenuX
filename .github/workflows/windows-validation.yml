@@ -25,4 +25,7 @@ jobs:
           dotnet-quality: ga
       - name: Build and run smoke checks
         shell: pwsh
-        run: ./tools/Invoke-Validation.ps1 -Configuration ${{ matrix.configuration }} -OutputDirectory $env:RUNNER_TEMP
+        env:
+          CONTEXTMENUX_NAV_TIMINGS: sidebar
+          CONTEXTMENUX_NAV_CYCLES: '1'
+        run: ./tools/Invoke-Validation.ps1 -Configuration ${{ matrix.configuration }} -OutputDirectory $env:RUNNER_TEMP -Publish

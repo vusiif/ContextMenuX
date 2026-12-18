@@ -96,6 +96,7 @@ namespace ContextMenuX.Methods
             if(unquotedPlaceholder) messages.Add("路径占位符建议写成 \"%1\" 或 \"%V\"，避免带空格的路径被拆开。");
             if(inQuotes) messages.Add("参数中存在未配对的双引号，请按目标程序的参数规则检查。");
             if(!string.IsNullOrWhiteSpace(workingDirectory)
+                && !ShellCommand.HasPathSlot(workingDirectory)
                 && !Directory.Exists(Environment.ExpandEnvironmentVariables(workingDirectory)))
                 messages.Add("工作目录不存在或不可访问。");
             return messages.ToArray();

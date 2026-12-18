@@ -42,7 +42,7 @@ ContextMenuX 10.0.0 开发版。本批补齐一组明确文件的修改前备份
 <UTC时间>-<GUID>.files.json              修改前字节、存在状态、属性与时间
 <同名>.files.json.sha256                原快照完整性校验
 <同名>.files.json.result.json           Prepared / Completed / Failed、操作后文件清单
-<同名>.files.json.result.json.sha256    操作后记录校验
+<同名>.files.json.result.json.sha256    操作后记录校验，替换期间可包含两行摘要
 ```
 
 快照在执行前 Flush(true)、回读校验；路径和元数据也做 JSON 往返检查。数据 SHA256 不提供来源认证。操作后记录可更新，与原快照分开校验；损坏或缺失时保守拒绝原位恢复。

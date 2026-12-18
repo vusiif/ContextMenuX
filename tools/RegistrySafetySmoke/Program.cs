@@ -142,6 +142,9 @@ internal static class Program
             ShellExtensionSmoke.Run(Root, output, Check);
             CheckDisplayRefreshDoesNotWrite();
             ShellVisibilitySmoke.Run(Root, output, Check);
+            DeleteConfirmationSmoke.Run(Root, output, Check);
+            ShellNewDiagnosticsSmoke.Run(Root, output, Check);
+            SubmenuOrderSmoke.Run(Root, output, Check);
             if(classesView)
             {
                 ClassesViewSmoke.Run(Id, output, RegistryView.Registry64, Check);

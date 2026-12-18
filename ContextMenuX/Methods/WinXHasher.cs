@@ -220,7 +220,7 @@ namespace ContextMenuX.Methods
                 string dirPath = Environment.ExpandEnvironmentVariables(kv.Key);
                 if(filePath.StartsWith(dirPath + "\\", StringComparison.OrdinalIgnoreCase))
                 {
-                    filePath = filePath.Replace(dirPath, kv.Value); break;
+                    return kv.Value + filePath.Substring(dirPath.Length);
                 }
             }
             return filePath;

@@ -116,6 +116,11 @@ namespace ContextMenuX.Controls
             {
                 using(var shellKey = RegistryEx.GetRegistryKey(ShellPath))
                 {
+                    if(shellKey == null)
+                    {
+                        btnOK.Enabled = chkSelectAll.Enabled = false;
+                        return;
+                    }
                     foreach(string itemName in shellKey.GetSubKeyNames())
                     {
                         if(Filter != null && !Filter(itemName)) continue;
@@ -178,11 +183,5 @@ namespace ContextMenuX.Controls
 
         public Action SelectedChanged;
 
-        public override void DeleteMe()
-        {
-            if(IsPublic && AppMessageBox.Show(AppString.Message.ConfirmDeleteReferenced,
-                MessageBoxButtons.YesNo) != DialogResult.Yes) return;
-            base.DeleteMe();
-        }
     }
 }

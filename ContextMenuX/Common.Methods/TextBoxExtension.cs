@@ -8,13 +8,18 @@ namespace ContextMenuX.Methods
         /// <summary>TextBox仿RichTextBox按住Ctrl加鼠标滚轮放缩字体</summary>
         public static void CanResizeFont(this TextBox box)
         {
+            Font owned = null;
+            box.Disposed += (_, _) => owned?.Dispose();
             box.MouseWheel += (sender, e) =>
             {
                 if(Control.ModifierKeys != Keys.Control) return;
                 float size = box.Font.Size;
                 if(size < 8F && e.Delta < 0) return;
                 if(size > 40F && e.Delta > 0) return;
-                box.Font = new Font(box.Font.FontFamily, size + (e.Delta > 0 ? 1F : -1F));
+                var next = new Font(box.Font.FontFamily, size + (e.Delta > 0 ? 1F : -1F));
+                box.Font = next;
+                owned?.Dispose();
+                owned = next;
             };
         }
 
@@ -26,32 +31,15 @@ namespace ContextMenuX.Methods
             {
                 Size szBox = box.ClientSize;
                 Size szText = TextRenderer.MeasureText(box.Text, box.Font);
-                if((scrollBars | ScrollBars.Vertical) == ScrollBars.Vertical)
-                {
-                    if(szText.Height > szBox.Height)
-                    {
-                        box.ScrollBars = scrollBars | ScrollBars.Vertical;
-                    }
-                    else
-                    {
-                        box.ScrollBars = scrollBars & ~ScrollBars.Vertical;
-                    }
-                }
-                if((scrollBars | ScrollBars.Horizontal) == ScrollBars.Horizontal)
-                {
-                    if(szText.Width > szBox.Width)
-                    {
-                        box.ScrollBars = scrollBars | ScrollBars.Horizontal;
-                    }
-                    else
-                    {
-                        box.ScrollBars = scrollBars & ~ScrollBars.Horizontal;
-                    }
-                }
+                ScrollBars visible = ScrollBars.None;
+                if(szText.Height > szBox.Height) visible |= ScrollBars.Vertical;
+                if(szText.Width > szBox.Width) visible |= ScrollBars.Horizontal;
+                if(box.ScrollBars != (visible & scrollBars)) box.ScrollBars = visible & scrollBars;
             };
             box.TextChanged += (sender, e) => SetScrollVisible();
             box.FontChanged += (sender, e) => SetScrollVisible();
             box.ClientSizeChanged += (sender, e) => SetScrollVisible();
+            SetScrollVisible();
         }
 
         /// <summary>TextBox只读时可以使用Ctrl+A全选快捷键</summary>

@@ -30,7 +30,47 @@ namespace ContextMenuX.Methods
             if(scripts.Count == 0) return null;
             return GuardedFiles.Run("Enhance.CreateScripts", scripts.Keys.ToArray(), () =>
             {
-                foreach(var file in scripts) File.WriteAllBytes(file.Key, file.Value);
+                string directory = Path.GetDirectoryName(FirstScript);
+                FileOperations.CheckSafePath(directory);
+                Directory.CreateDirectory(directory);
+                var staged = new List<(string Temporary, string Target, bool Exists)>();
+                int published = 0;
+                try
+                {
+                    // Prepare the whole batch before publishing the first script.
+                    foreach(var file in scripts)
+                    {
+                        FileOperations.CheckSafePath(file.Key);
+                        bool exists = File.Exists(file.Key);
+                        if(exists)
+                        {
+                            if((File.GetAttributes(file.Key) & (FileAttributes.ReadOnly | FileAttributes.Hidden | FileAttributes.System)) != 0)
+                                throw new IOException("脚本具有只读、隐藏或系统属性，未覆盖：" + file.Key);
+                            using var probe = File.Open(file.Key, FileMode.Open, FileAccess.Write, FileShare.None);
+                        }
+                        string temporary = Path.Combine(directory, ".contextmenux-" + Guid.NewGuid().ToString("N") + ".tmp");
+                        using var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                        staged.Add((temporary, file.Key, exists));
+                        stream.Write(file.Value);
+                        stream.Flush(true);
+                    }
+                    foreach(var item in staged)
+                    {
+                        FileOperations.CheckSafePath(item.Target);
+                        if(item.Exists) File.Replace(item.Temporary, item.Target, null);
+                        else File.Move(item.Temporary, item.Target);
+                        published++;
+                    }
+                }
+                finally
+                {
+                    foreach(var item in staged.Skip(published))
+                    {
+                        try { FileOperations.CheckSafePath(item.Temporary); File.Delete(item.Temporary); }
+                        catch(Exception error) when(error is IOException or UnauthorizedAccessException)
+                        { System.Diagnostics.Trace.WriteLine(error); }
+                    }
+                }
             });
         }
 
@@ -140,10 +180,23 @@ namespace ContextMenuX.Methods
                     || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || Path.GetFileName(name) != name)
                     throw new InvalidDataException("增强菜单脚本必须使用 Programs 目录内的单个文件名。");
                 string path = Path.Combine(AppConfig.ProgramsDir, name);
-                Encoding encoding = new[] { ".bat", ".cmd" }.Contains(Path.GetExtension(name), StringComparer.OrdinalIgnoreCase) ? Encoding.Default : Encoding.Unicode;
+                bool batch = new[] { ".bat", ".cmd" }.Contains(Path.GetExtension(name), StringComparer.OrdinalIgnoreCase);
+                Encoding encoding = batch ? (Encoding)(CodePagesEncodingProvider.Instance.GetEncoding(0) ?? Encoding.Default).Clone() : Encoding.Unicode;
+                if(batch) encoding.EncoderFallback = EncoderFallback.ExceptionFallback;
                 string content = file.GetAttribute("Content");
-                if(encoding.GetByteCount(content) + encoding.GetPreamble().Length > 16 * 1024 * 1024) throw new InvalidDataException("脚本超过 16 MiB 限制。");
-                byte[] bytes = encoding.GetPreamble().Concat(encoding.GetBytes(content)).ToArray();
+                byte[] preamble = batch ? Array.Empty<byte>() : encoding.GetPreamble();
+                byte[] bytes;
+                try
+                {
+                    if(encoding.GetByteCount(content) + preamble.Length > 16 * 1024 * 1024) throw new InvalidDataException("脚本超过 16 MiB 限制。");
+                    bytes = encoding.GetBytes(content);
+                    if(encoding.GetString(bytes) != content) throw new InvalidDataException("脚本无法无损编码：" + name);
+                }
+                catch(EncoderFallbackException error)
+                {
+                    throw new InvalidDataException($"脚本 {name} 含有系统代码页 {encoding.CodePage} 无法表示的字符。", error);
+                }
+                if(preamble.Length != 0) bytes = preamble.Concat(bytes).ToArray();
                 if(scripts.TryGetValue(path, out var existing) && !existing.SequenceEqual(bytes)) throw new InvalidDataException("同一计划内的脚本内容冲突：" + name);
                 scripts[path] = bytes;
                 if(scripts.Count > 32) throw new InvalidDataException("增强菜单脚本超过 32 个限制。");

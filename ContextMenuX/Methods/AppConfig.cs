@@ -101,17 +101,28 @@ namespace ContextMenuX.Methods
 
         private static void CreateDirectory()
         {
+            var created = new Stack<string>();
             foreach(string dirPath in new[] { AppDataDir, ConfigDir, ProgramsDir, BackupDir, LangsDir, DicsDir, UserDicsDir })
             {
+                if(Directory.Exists(dirPath)) continue;
                 Directory.CreateDirectory(dirPath);
-                Application.ApplicationExit += (sender, e) =>
-                {
-                    if(!ConfigMigrationPending && Directory.Exists(dirPath) && Directory.GetFileSystemEntries(dirPath).Length == 0)
-                    {
-                        Directory.Delete(dirPath);
-                    }
-                };
+                created.Push(dirPath);
             }
+            Application.ApplicationExit += (sender, e) =>
+            {
+                if(ConfigMigrationPending) return;
+                foreach(string dirPath in created)
+                {
+                    try
+                    {
+                        FileOperations.CheckSafePath(dirPath);
+                        if(Directory.Exists(dirPath) && !Directory.EnumerateFileSystemEntries(dirPath).Any())
+                            Directory.Delete(dirPath);
+                    }
+                    catch(Exception error) when(error is IOException or UnauthorizedAccessException or ArgumentException)
+                    { System.Diagnostics.Trace.WriteLine(error); }
+                }
+            };
         }
 
         private static void LoadLanguage()
@@ -127,7 +138,7 @@ namespace ContextMenuX.Methods
             if(!File.Exists(LanguageIniPath))
             {
                 LanguageIniPath = "";
-                Language = "";
+                language = "";
             }
         }
 

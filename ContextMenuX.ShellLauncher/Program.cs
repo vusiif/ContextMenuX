@@ -51,6 +51,11 @@ namespace ContextMenuX.ShellLauncher
 
         private static string EmptyToNull(string value) => value.Length == 0 ? null : value;
 
+        private static bool IsLocalExecutable(string baseDirectory, string executable) =>
+            Path.IsPathFullyQualified(executable)
+            && string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(baseDirectory)),
+                Path.GetDirectoryName(Path.GetFullPath(executable)), StringComparison.OrdinalIgnoreCase);
+
         private static int Restart(string[] args)
         {
             if(args.Length != 4 || !int.TryParse(args[1], NumberStyles.None, CultureInfo.InvariantCulture, out int id)
@@ -58,8 +63,7 @@ namespace ContextMenuX.ShellLauncher
                 return 1;
 
             string executable = args[3];
-            if(!Path.IsPathFullyQualified(executable)
-                || !string.Equals(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar), Path.GetDirectoryName(executable), StringComparison.OrdinalIgnoreCase))
+            if(!IsLocalExecutable(AppContext.BaseDirectory, executable) || !File.Exists(executable))
                 return 1;
             Process previous;
             try { previous = Process.GetProcessById(id); }
@@ -67,8 +71,13 @@ namespace ContextMenuX.ShellLauncher
             using(previous)
             {
                 // A recycled PID is unrelated to the previous instance.
-                if(previous != null && !previous.HasExited && previous.StartTime.ToUniversalTime().Ticks == startTime)
-                    previous.WaitForExit();
+                try
+                {
+                    if(previous != null && !previous.HasExited && previous.StartTime.ToUniversalTime().Ticks == startTime
+                        && !previous.WaitForExit(120000)) return 1;
+                }
+                catch(InvalidOperationException) when(previous != null && previous.HasExited) { }
+                catch(Win32Exception) when(previous != null && previous.HasExited) { }
             }
             using Process next = Process.Start(new ProcessStartInfo(executable)
             {

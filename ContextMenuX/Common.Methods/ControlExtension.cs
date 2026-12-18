@@ -21,8 +21,10 @@ namespace ContextMenuX.Methods
             ctr.MouseMove += (sender, e) =>
             {
                 if(e.Button != MouseButtons.Left) return;
+                Form parent = ctr.FindForm();
+                if(parent == null || parent.IsDisposed || !parent.IsHandleCreated) return;
                 ReleaseCapture();
-                PostMessage(ctr.FindForm().Handle, WM_NCLBUTTONDOWN, HT_CAPTION, 0);
+                PostMessage(parent.Handle, WM_NCLBUTTONDOWN, HT_CAPTION, 0);
             };
         }
 

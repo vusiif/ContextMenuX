@@ -18,6 +18,7 @@ namespace ContextMenuX.Controls.Interfaces
             this.Click += (sender, e) => ExternalProgram.JumpRegEdit(item.RegPath, item.ValueName, AppConfig.OpenMoreRegedit);
             item.ContextMenuStrip.Opening += (sender, e) =>
             {
+                if(string.IsNullOrEmpty(item.RegPath)) { this.Visible = false; return; }
                 using(var key = RegistryEx.GetRegistryKey(item.RegPath))
                     this.Visible = key != null;
             };

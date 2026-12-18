@@ -75,6 +75,7 @@ namespace ContextMenuX.Methods
                 throw new InvalidDataException("INI contents cannot be decoded and saved without data loss.");
             byte[] content = outputEncoding.GetBytes(encodedPreamble ? "\uFEFF" + updated : updated);
             string directory = Path.GetDirectoryName(path);
+            FileOperations.CheckSafePath(path);
             Directory.CreateDirectory(directory);
             string temporary = Path.Combine(directory, ".contextmenux-" + Guid.NewGuid().ToString("N") + ".tmp");
             bool ownsTemporary = false;
@@ -88,7 +89,13 @@ namespace ContextMenuX.Methods
                     stream.Flush(true);
                 }
 
-                if(original == null) File.Move(temporary, path);
+                if(original == null)
+                {
+                    FileOperations.CheckSafePath(path);
+                    if(Path.GetFileName(path).Equals("desktop.ini", StringComparison.OrdinalIgnoreCase))
+                        File.SetAttributes(temporary, FileAttributes.Hidden | FileAttributes.System);
+                    File.Move(temporary, path);
+                }
                 else Replace(temporary);
                 ownsTemporary = false;
             }
@@ -149,6 +156,7 @@ namespace ContextMenuX.Methods
 
         private void VerifyOriginal()
         {
+            FileOperations.CheckSafePath(path);
             FileAttributes currentAttributes = File.GetAttributes(path);
             if((currentAttributes & FileAttributes.ReparsePoint) != 0)
                 throw new IOException("Atomic INI edits require a regular file rather than a reparse point.");

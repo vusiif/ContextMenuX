@@ -111,9 +111,11 @@ namespace ContextMenuX.Methods
         }
 
         private const int MAX_PATH = 260;
-        private const int INFOTIPSIZE = 1024;
+        // MAX_PATH belongs to WIN32_FIND_DATAW. Shell link text has a separate caller-supplied capacity.
+        private const int LinkTextCapacity = 32768;
 
         private const uint SLGP_UNCPRIORITY = 2;
+        private const uint SLGP_RAWPATH = 4;
         private const int STGM_READ = 0;
 
         private const int SW_SHOWMAXIMIZED = 3;
@@ -127,17 +129,30 @@ namespace ContextMenuX.Methods
 
         public string ShortcutPath { get; private set; }
 
+        // On Windows 10 the COM setters accept longer text, but reloading such a shortcut
+        // can truncate both this field and the arguments that follow it in the file.
+        private static void CheckText(string text, int limit = MAX_PATH)
+        {
+            if(text?.Length > limit) throw new PathTooLongException($"快捷方式字段超过 {limit} 个字符，未写入。");
+            if(text?.Contains('\0') == true) throw new ArgumentException("快捷方式字段包含空字符，未写入。");
+        }
+
+        private string ReadTargetPath(uint flags)
+        {
+            StringBuilder targetPath = new StringBuilder(LinkTextCapacity);
+            WIN32_FIND_DATAW data = new WIN32_FIND_DATAW();
+            shellLinkW.GetPath(targetPath, targetPath.Capacity, ref data, flags);
+            return targetPath.ToString();
+        }
+
+        internal string RawTargetPath => ReadTargetPath(SLGP_RAWPATH);
+
         public string TargetPath
         {
-            get
-            {
-                StringBuilder targetPath = new StringBuilder(MAX_PATH);
-                WIN32_FIND_DATAW data = new WIN32_FIND_DATAW();
-                shellLinkW.GetPath(targetPath, targetPath.Capacity, ref data, SLGP_UNCPRIORITY);
-                return targetPath.ToString();
-            }
+            get => ReadTargetPath(SLGP_UNCPRIORITY);
             set
             {
+                CheckText(value);
                 shellLinkW.SetPath(value);
             }
         }
@@ -146,12 +161,13 @@ namespace ContextMenuX.Methods
         {
             get
             {
-                StringBuilder arguments = new StringBuilder(INFOTIPSIZE);
+                StringBuilder arguments = new StringBuilder(LinkTextCapacity);
                 shellLinkW.GetArguments(arguments, arguments.Capacity);
                 return arguments.ToString();
             }
             set
             {
+                CheckText(value, LinkTextCapacity - 1);
                 shellLinkW.SetArguments(value);
             }
         }
@@ -160,12 +176,13 @@ namespace ContextMenuX.Methods
         {
             get
             {
-                StringBuilder dirPath = new StringBuilder(MAX_PATH);
+                StringBuilder dirPath = new StringBuilder(LinkTextCapacity);
                 shellLinkW.GetWorkingDirectory(dirPath, dirPath.Capacity);
                 return dirPath.ToString();
             }
             set
             {
+                CheckText(value);
                 shellLinkW.SetWorkingDirectory(value);
             }
         }
@@ -174,12 +191,13 @@ namespace ContextMenuX.Methods
         {
             get
             {
-                StringBuilder iconPath = new StringBuilder(MAX_PATH);
+                StringBuilder iconPath = new StringBuilder(LinkTextCapacity);
                 shellLinkW.GetIconLocation(iconPath, iconPath.Capacity, out int iconIndex);
                 return new ICONLOCATION { IconPath = iconPath.ToString(), IconIndex = iconIndex };
             }
             set
             {
+                CheckText(value.IconPath);
                 shellLinkW.SetIconLocation(value.IconPath, value.IconIndex);
             }
         }
@@ -192,12 +210,13 @@ namespace ContextMenuX.Methods
         {
             get
             {
-                StringBuilder description = new StringBuilder(INFOTIPSIZE);
+                StringBuilder description = new StringBuilder(LinkTextCapacity);
                 shellLinkW.GetDescription(description, description.Capacity);
                 return description.ToString();
             }
             set
             {
+                CheckText(value);
                 shellLinkW.SetDescription(value);
             }
         }
@@ -270,9 +289,15 @@ namespace ContextMenuX.Methods
 
         public ShellLink(string lnkPath = null)
         {
-            try { shellLinkW = (IShellLinkW)new CShellLink(); }
-            catch { throw new COMException("Failed to create ShellLink object."); }
-            Load(lnkPath);
+            shellLinkW = (IShellLinkW)new CShellLink();
+            try { Load(lnkPath); }
+            catch
+            {
+                Marshal.FinalReleaseComObject(shellLinkW);
+                shellLinkW = null;
+                GC.SuppressFinalize(this);
+                throw;
+            }
         }
 
         ~ShellLink() { Dispose(false); }

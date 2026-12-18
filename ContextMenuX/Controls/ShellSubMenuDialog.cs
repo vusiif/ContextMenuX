@@ -4,6 +4,7 @@ using ContextMenuX.Controls.Interfaces;
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.IO;
 using System.Reflection;
 using System.Windows.Forms;
 
@@ -70,6 +71,7 @@ namespace ContextMenuX.Controls
         sealed class PulicMultiItemsList : MyList
         {
             readonly List<string> SubKeyNames = new List<string>();
+            RegistryTreeOperations.ValueEdit loadedCommands;
             /// <summary>子菜单的父菜单的注册表路径</summary>
             public string ParentPath { get; set; }
             /// <summary>菜单所处环境注册表路径</summary>
@@ -85,7 +87,18 @@ namespace ContextMenuX.Controls
                 subNewItem.AddExisting += () => AddReference();
                 subNewItem.AddSeparator += () => AddSeparator();
 
-                string value = Microsoft.Win32.Registry.GetValue(ParentPath, "SubCommands", null)?.ToString();
+                string value;
+                try
+                {
+                    loadedCommands = RegistryEx.BeginValueEdit(ParentPath, "SubCommands");
+                    value = loadedCommands.Text;
+                }
+                catch(Exception error)
+                {
+                    Enabled = false;
+                    AppMessageBox.Show("无法核对子菜单来源。\r\n" + error.Message);
+                    return;
+                }
                 Array.ForEach((value ?? string.Empty).Split(';'), cmd => SubKeyNames.Add(cmd.TrimStart()));
                 SubKeyNames.RemoveAll(string.IsNullOrEmpty);
 
@@ -113,8 +126,7 @@ namespace ContextMenuX.Controls
                     dlg.ScenePath = this.ScenePath;
                     dlg.ShellPath = ShellItem.CommandStorePath;
                     if(dlg.ShowDialog() != DialogResult.OK) return;
-                    SubKeyNames.Add(dlg.NewItemKeyName);
-                    this.SaveSorting();
+                    if(!SaveSorting(names => names.Add(dlg.NewItemKeyName), true)) return;
                     this.AddItem(new SubShellItem(this, dlg.NewItemKeyName));
                 }
             }
@@ -132,9 +144,8 @@ namespace ContextMenuX.Controls
                     foreach(string keyName in dlg.SelectedKeyNames)
                     {
                         if(!SubShellTypeItem.CanAddMore(this)) return;
+                        if(!SaveSorting(names => names.Add(keyName))) return;
                         this.AddItem(new SubShellItem(this, keyName));
-                        this.SubKeyNames.Add(keyName);
-                        this.SaveSorting();
                     }
                 }
             }
@@ -142,46 +153,48 @@ namespace ContextMenuX.Controls
             private void AddSeparator()
             {
                 if(this.Controls[this.Controls.Count - 1] is SeparatorItem) return;
-                this.SubKeyNames.Add("|");
-                this.SaveSorting();
+                if(!SaveSorting(names => names.Add("|"))) return;
                 this.AddItem(new SeparatorItem(this));
             }
 
-            private void SaveSorting()
+            private bool SaveSorting(Action<List<string>> change, bool commandCreated = false)
             {
-                RegistryEx.SetValue(ParentPath, "SubCommands", string.Join(";", SubKeyNames.ToArray()));
+                try
+                {
+                    var proposed = new List<string>(SubKeyNames);
+                    change(proposed);
+                    var edit = loadedCommands.TextChange(ParentPath, string.Join(";", proposed));
+                    RegistryEx.SaveEdits(edit);
+                    loadedCommands = loadedCommands with { Before = edit.After };
+                    SubKeyNames.Clear();
+                    SubKeyNames.AddRange(proposed);
+                    return true;
+                }
+                catch(Exception error)
+                {
+                    Enabled = false;
+                    string message = commandCreated ? "命令已创建，但未能确认引用已保存。请核对命令库和历史。" : "子菜单引用未能确认保存，请重新打开核对。";
+                    AppMessageBox.Show(message + "\r\n" + error.Message);
+                    return false;
+                }
             }
 
             private void MoveItem(MyListItem item, bool isUp)
             {
                 int index = this.GetItemIndex(item);
-                if(isUp)
-                {
-                    if(index > 1)
-                    {
-                        this.SetItemIndex(item, index - 1);
-                        this.SubKeyNames.Reverse(index - 2, 2);
-                    }
-                }
-                else
-                {
-                    if(index < this.Controls.Count - 1)
-                    {
-                        this.SetItemIndex(item, index + 1);
-                        this.SubKeyNames.Reverse(index - 1, 2);
-                    }
-                }
-                this.SaveSorting();
+                int destination = index + (isUp ? -1 : 1);
+                if(index < 1 || destination < 1 || destination >= Controls.Count) return;
+                if(SaveSorting(names => names.Reverse(Math.Min(index, destination) - 1, 2)))
+                    this.SetItemIndex(item, destination);
             }
 
             private void DeleteItem(MyListItem item)
             {
                 int index = this.GetItemIndex(item);
-                this.SubKeyNames.RemoveAt(index - 1);
+                if(index < 1 || !SaveSorting(names => names.RemoveAt(index - 1))) return;
                 if(index == this.Controls.Count - 1) index--;
                 this.Controls.Remove(item);
                 this.Controls[index].Focus();
-                this.SaveSorting();
                 item.Dispose();
             }
 
@@ -369,7 +382,6 @@ namespace ContextMenuX.Controls
                     if(index > 1)
                     {
                         otherItem = (MyListItem)this.Controls[index - 1];
-                        this.SetItemIndex(item, index - 1);
                     }
                 }
                 else
@@ -377,28 +389,25 @@ namespace ContextMenuX.Controls
                     if(index < this.Controls.Count - 1)
                     {
                         otherItem = (MyListItem)this.Controls[index + 1];
-                        this.SetItemIndex(item, index + 1);
                     }
                 }
                 if(otherItem != null)
                 {
                     string path1 = GetItemRegPath(item);
                     string path2 = GetItemRegPath(otherItem);
-                    string tempPath = ObjectPath.GetNewPathWithIndex(path1, ObjectPath.PathType.Registry);
                     try
                     {
-                        RegistryEx.MoveTo(path1, tempPath);
-                        RegistryEx.MoveTo(path2, path1);
-                        RegistryEx.MoveTo(tempPath, path2);
+                        var stamps = RegistryEx.SwapSubmenus(path1, path2, GetStamp(item), GetStamp(otherItem));
+                        SetItemRegPath(item, path2, stamps.First);
+                        SetItemRegPath(otherItem, path1, stamps.Second);
+                        this.SetItemIndex(item, index + (isUp ? -1 : 1));
                     }
                     catch(Exception exception)
                     {
-                        this.SetItemIndex(item, index);
+                        Enabled = false;
                         AppMessageBox.Show("排序未完成，请刷新并核对备份。\r\n" + exception.Message);
                         return;
                     }
-                    SetItemRegPath(item, path2);
-                    SetItemRegPath(otherItem, path1);
                 }
             }
 
@@ -408,10 +417,15 @@ namespace ContextMenuX.Controls
                 return pi.GetValue(item, null).ToString();
             }
 
-            private void SetItemRegPath(MyListItem item, string regPath)
+            private static string GetStamp(MyListItem item) => item is SeparatorItem separator
+                ? separator.LoadedStamp : ((SubShellItem)item).BtnShowMenu.LoadedStamp;
+
+            private void SetItemRegPath(MyListItem item, string regPath, string stamp)
             {
                 PropertyInfo pi = item.GetType().GetProperty("RegPath");
                 pi.SetValue(item, regPath, null);
+                if(item is SeparatorItem separator) separator.LoadedStamp = stamp;
+                else ((SubShellItem)item).BtnShowMenu.LoadedStamp = stamp;
             }
 
             sealed class SubShellItem : SubShellTypeItem
@@ -433,16 +447,28 @@ namespace ContextMenuX.Controls
                 {
                     this.Owner = list;
                     this.RegPath = regPath;
+                    try { LoadedStamp = RegistryEx.RegistrationStamp(regPath); }
+                    catch(Exception error) { LoadedStamp = string.Empty; System.Diagnostics.Trace.WriteLine(error.Message); }
                     BtnMoveUp.MouseDown += (sender, e) => Owner.MoveItem(this, true);
                     BtnMoveDown.MouseDown += (sender, e) => Owner.MoveItem(this, false);
                 }
 
                 public PrivateMultiItemsList Owner { get; private set; }
                 public string RegPath { get; private set; }
+                internal string LoadedStamp { get; set; }
 
                 public override void DeleteMe()
                 {
-                    RegistryEx.DeleteKeyTree(this.RegPath);
+                    try
+                    {
+                        Action delete = RegistryEx.PrepareDeletion(RegPath, LoadedStamp, null, false, out _);
+                        using var key = RegistryEx.GetRegistryKey(RegPath);
+                        if(key == null || key.ValueCount != 1 || key.SubKeyCount != 0 ||
+                            key.GetValue("CommandFlags") is not int flags || flags != RegistryTreeOperations.HiddenCommandFlag)
+                            throw new IOException("分隔线已变化，未删除。");
+                        delete();
+                    }
+                    catch(Exception error) { AppMessageBox.Show(error.Message); return; }
                     int index = this.Parent.Controls.GetChildIndex(this);
                     if(index == this.Parent.Controls.Count - 1) index--;
                     this.Parent.Controls[index].Focus();

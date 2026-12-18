@@ -1,9 +1,12 @@
 ﻿using Microsoft.Win32;
 using System;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
 
 namespace ContextMenuX.Methods
 {
@@ -15,6 +18,16 @@ namespace ContextMenuX.Methods
         /// <param name="valueName">注册表键名</param>
         /// <param name="moreOpen">窗口是否多开</param>
         public static void JumpRegEdit(string regPath, string valueName = null, bool moreOpen = false)
+        {
+            try { JumpRegEditCore(regPath, valueName, moreOpen); }
+            catch(Exception error) when(error is ArgumentException or InvalidOperationException or Win32Exception
+                or UnauthorizedAccessException or IOException)
+            {
+                AppMessageBox.Show("无法在注册表编辑器中定位此项。\r\n" + error.Message);
+            }
+        }
+
+        private static void JumpRegEditCore(string regPath, string valueName, bool moreOpen)
         {
             //还有一种方法，修改HKCU\Software\Microsoft\Windows\CurrentVersion\Applets\Regedit
             //中的LastKey键值（记录上次关闭注册表编辑器时的注册表路径）为要跳转的注册表项路径regPath，
@@ -46,14 +59,14 @@ namespace ContextMenuX.Methods
 
             SetForegroundWindow(hTree);
             SetFocus(hTree);
-            process.WaitForInputIdle();
+            if(!process.WaitForInputIdle(5000)) return;
             SendMessage(hTree, WM_KEYDOWN, VK_HOME, IntPtr.Zero);
             Thread.Sleep(100);
-            process.WaitForInputIdle();
+            if(!process.WaitForInputIdle(5000)) return;
             SendMessage(hTree, WM_KEYDOWN, VK_RIGHT, IntPtr.Zero);
             foreach(char chr in regPath)
             {
-                process.WaitForInputIdle();
+                if(!process.WaitForInputIdle(5000)) return;
                 if(chr == '\\')
                 {
                     Thread.Sleep(100);
@@ -73,11 +86,11 @@ namespace ContextMenuX.Methods
             Thread.Sleep(100);
             SetForegroundWindow(hList);
             SetFocus(hList);
-            process.WaitForInputIdle();
+            if(!process.WaitForInputIdle(5000)) return;
             SendMessage(hList, WM_KEYDOWN, VK_HOME, IntPtr.Zero);
             foreach(char chr in valueName)
             {
-                process.WaitForInputIdle();
+                if(!process.WaitForInputIdle(5000)) return;
                 SendMessage(hList, WM_CHAR, (nint)chr, IntPtr.Zero);
             }
         }
@@ -87,7 +100,8 @@ namespace ContextMenuX.Methods
         /// <param name="moreOpen">窗口是否多开</param>
         public static void JumpExplorer(string filePath, bool moreOpen = false)
         {
-            if(filePath == null) return;
+            if(string.IsNullOrWhiteSpace(filePath) || filePath.Contains('"')) return;
+            filePath = Path.TrimEndingDirectorySeparator(filePath);
             if(!moreOpen)
             {
                 IntPtr pidlList = ILCreateFromPathW(filePath);
@@ -99,10 +113,21 @@ namespace ContextMenuX.Methods
             {
                 using(Process process = new Process())
                 {
-                    if(filePath.Contains('"')) return;
                     process.StartInfo.FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
-                    process.StartInfo.Arguments = $"/select,\"{filePath}\"";
-                    process.Start();
+                    try
+                    {
+                        if(Path.IsPathFullyQualified(filePath) && filePath == Path.GetPathRoot(filePath))
+                        {
+                            OpenDirectory(filePath);
+                            return;
+                        }
+                        process.StartInfo.Arguments = $"/select,\"{filePath.TrimEnd('\\', '/')}\"";
+                        process.Start();
+                    }
+                    catch(Exception error) when(error is Win32Exception or InvalidOperationException)
+                    {
+                        AppMessageBox.Show("无法在文件资源管理器中定位此项。\r\n" + error.Message);
+                    }
                 }
             }
         }
@@ -139,24 +164,51 @@ namespace ContextMenuX.Methods
 
         /// <summary>打开指定未关联打开方式的扩展名的打开方式对话框</summary>
         /// <param name="extension">文件扩展名</param>
-        public static void ShowOpenWithDialog(string extension)
+        public static async Task ShowOpenWithDialog(string extension)
         {
-            //Win10 调用 SHOpenWithDialog API 或调用 OpenWith.exe -override "%1"
-            //或调用 rundll32.exe shell32.dll,OpenAs_RunDLL %1 能显示打开方式对话框，但都不能设置默认应用
-            //以下方法只针对未关联打开方式的扩展名显示系统打开方式对话框，对于已关联打开方式的扩展名会报错
-            string tempPath = $"{Path.GetTempPath()}{Guid.NewGuid()}{extension}";
-            File.WriteAllText(tempPath, "");
-            using(Process process = new Process())
+            try
             {
-                process.StartInfo = new ProcessStartInfo
+                await WithOpenWithFileAsync(extension, async path =>
                 {
-                    UseShellExecute = true,
-                    FileName = tempPath,
-                    Verb = "openas"
-                };
-                process.Start();
+                    using Process process = Process.Start(new ProcessStartInfo(path) { UseShellExecute = true, Verb = "openas" });
+                    // The shell can delegate this request to an existing process without returning a handle.
+                    if(process == null) await Task.Delay(TimeSpan.FromMinutes(1));
+                    else await process.WaitForExitAsync();
+                });
             }
-            File.Delete(tempPath);
+            catch(Win32Exception error) when(error.NativeErrorCode == 1223) { }
+            catch(Exception error)
+            {
+                AppMessageBox.Show("打开方式操作未完成。\r\n" + error.Message);
+            }
+        }
+
+        internal static async Task WithOpenWithFileAsync(string extension, Func<string, Task> open)
+        {
+            if(string.IsNullOrWhiteSpace(extension) || extension[0] != '.' || extension.EndsWith('.')
+                || char.IsWhiteSpace(extension[^1]) || extension.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+                throw new ArgumentException("文件扩展名无效。", nameof(extension));
+
+            string path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + extension);
+            using(File.Open(path, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
+            void CleanUp()
+            {
+                var file = new FileInfo(path);
+                if(file.Exists && file.Length == 0 && (file.Attributes & FileAttributes.ReparsePoint) == 0)
+                    File.Delete(path);
+            }
+            void OnExit(object sender, EventArgs args)
+            {
+                try { CleanUp(); }
+                catch(Exception error) when(error is IOException or UnauthorizedAccessException) { Trace.WriteLine(error); }
+            }
+            Application.ApplicationExit += OnExit;
+            try { await open(path); }
+            finally
+            {
+                Application.ApplicationExit -= OnExit;
+                CleanUp();
+            }
         }
 
         /// <summary>重启Explorer</summary>

@@ -106,7 +106,7 @@ internal static class HistorySmoke
                     File.WriteAllText(target + ".sha256", Convert.ToHexString(SHA256.HashData(bytes)));
                 }
                 Save(file, plan);
-                if(completed) Save(file + ".created.json", new RegistryTreeOperations.Backup { Source = plan.Source, View = plan.View, Tree = plan.Tree,
+                if(completed) Save(file + ".created.json", new RegistryTreeOperations.Backup { Operation = "CreatedState", Source = plan.Source, View = plan.View, Tree = plan.Tree,
                     RelatedFileBackup = Path.Combine(fixture, "related-fixture.files.json") });
                 return file;
             }
@@ -194,6 +194,14 @@ internal static class HistorySmoke
                 (string)type.GetMethod("ResultMessage", hidden)!.Invoke(null, new object?[] { undo, result })!;
             Check(Message(false, null).Contains("未写入") && Message(false, "receipt").Contains("恢复完成"), "matched registry value is not a new write");
             Check(Message(true, null).Contains("未删除") && Message(true, "receipt").Contains("已撤销"), "absent menu is not a new deletion");
+            foreach(string invalid in new[] { Create("bad-view", "Delete", RegistryView.Default),
+                Create("bad-operation", "Unknown", RegistryView.Registry64) })
+            {
+                bool invalidRejected = false;
+                try { RegistryTreeOperations.InspectBackup(invalid); }
+                catch(InvalidDataException) { invalidRejected = true; }
+                Check(invalidRejected, "v1 snapshot metadata is checked in addition to the data checksum");
+            }
             string absent = Path.Combine(fixture, "not-created");
             using(var form = (Form)Activator.CreateInstance(type, new object[] { absent })!)
                 Check(!Directory.Exists(absent), "empty history does not create a backup directory");

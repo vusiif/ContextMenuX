@@ -18,13 +18,19 @@ internal static class EnhanceScriptSmoke
         string backups = Path.Combine((string)config.GetField("BackupDir")!.GetValue(null)!, "FileOperations");
         var ops = new FileOperations(backups);
         Type planner = assembly.GetType("ContextMenuX.Methods.EnhanceMenuPlan", true)!;
-        string Write(string name, string content)
+        string Write(string name, string content, string? additional = null)
         {
             var doc = new XmlDocument();
             var parent = doc.CreateElement("FileName");
             var file = doc.CreateElement("CreateFile");
             file.SetAttribute("FileName", name); file.SetAttribute("Content", content);
             parent.AppendChild(file);
+            if(additional != null)
+            {
+                var second = (XmlElement)file.CloneNode(true);
+                second.SetAttribute("FileName", additional);
+                parent.AppendChild(second);
+            }
             var command = doc.CreateElement("Command"); command.AppendChild(parent);
             try
             {
@@ -36,7 +42,7 @@ internal static class EnhanceScriptSmoke
             { System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error.InnerException).Throw(); throw; }
         }
         string Find(string path) => Directory.GetFiles(backups, "*.files.json").Single(file =>
-        { var snapshot = FileOperations.Inspect(file); return snapshot.Operation == "Enhance.CreateScripts" && snapshot.Before.Single().Path == path; });
+        { var snapshot = FileOperations.Inspect(file); return snapshot.Operation == "Enhance.CreateScripts" && snapshot.Before.Any(state => state.Path == path); });
         void Reject<T>(Action action) where T : Exception
         { try { action(); } catch(T) { return; } throw new InvalidOperationException("Expected " + typeof(T).Name); }
         programs.SetValue(null, directory);
@@ -55,8 +61,31 @@ internal static class EnhanceScriptSmoke
             Write("Existing.vbs", "replacement");
             ops.Restore(Find(overwrite));
             check(File.ReadAllBytes(overwrite).SequenceEqual(before) && File.GetLastWriteTimeUtc(overwrite) == timestamp, "overwritten enhancement script restores exact original bytes and timestamp");
-            string batch = Write("Fixture.bat", "echo 中文");
-            check(File.ReadAllBytes(batch).SequenceEqual(Encoding.Default.GetBytes("echo 中文")), "enhancement BAT preserves the existing default-encoding rule");
+            var ansi = CodePagesEncodingProvider.Instance.GetEncoding(0) ?? Encoding.Default;
+            string sample = "echo 中文";
+            if(ansi.GetString(ansi.GetBytes(sample)) != sample)
+            {
+                Reject<InvalidDataException>(() => Write("Unicode.cmd", sample));
+                check(!File.Exists(Path.Combine(directory, "Unicode.cmd")), "unrepresentable batch text is refused before writing");
+                sample = "echo fixture";
+            }
+            string batch = Write("Fixture.bat", sample, "Other.cmd");
+            check(File.ReadAllBytes(batch).SequenceEqual(ansi.GetBytes(sample))
+                && File.ReadAllBytes(Path.Combine(directory, "Other.cmd")).SequenceEqual(ansi.GetBytes(sample)),
+                "BAT and CMD use the Windows code page without a BOM");
+            string protectedPath = Path.Combine(directory, "Protected.vbs");
+            File.WriteAllText(protectedPath, "unchanged");
+            foreach(var attribute in new[] { FileAttributes.ReadOnly, FileAttributes.Hidden })
+            {
+                File.SetAttributes(protectedPath, attribute);
+                try
+                {
+                    Reject<FileOperationException>(() => Write("Existing.vbs", "new", "Protected.vbs"));
+                    check(File.ReadAllBytes(overwrite).SequenceEqual(before) && File.ReadAllText(protectedPath) == "unchanged"
+                        && !Directory.EnumerateFiles(directory, ".contextmenux-*.tmp").Any(), "protected second script prevents batch overwrite: " + attribute);
+                }
+                finally { File.SetAttributes(protectedPath, FileAttributes.Normal); }
+            }
             string conflict = Write("Conflict.vbs", "app text");
             File.WriteAllText(conflict, "external");
             Reject<IOException>(() => ops.Restore(Find(conflict)));

@@ -55,6 +55,12 @@ namespace ContextMenuX.Controls.Interfaces
 
         private void AddGuidDic()
         {
+            try { EditGuidDic(); }
+            catch(Exception error) { AppMessageBox.Show("字典更新未完成，请核对本地字典。\r\n" + error.Message); }
+        }
+
+        private void EditGuidDic()
+        {
             using(AddGuidDicDialog dlg = new AddGuidDicDialog())
             {
                 dlg.ItemText = GuidInfo.GetText(Item.Guid);
@@ -81,25 +87,11 @@ namespace ContextMenuX.Controls.Interfaces
                     }
                     return;
                 }
-                if(dlg.ItemText.IsNullOrWhiteSpace())
-                {
-                    AppMessageBox.Show(AppString.Message.TextCannotBeEmpty);
-                    return;
-                }
-                dlg.ItemText = ResourceString.GetDirectString(dlg.ItemText);
-                if(dlg.ItemText.IsNullOrWhiteSpace())
-                {
-                    AppMessageBox.Show(AppString.Message.StringParsingFailed);
-                    return;
-                }
-                else
-                {
-                    GuidInfo.RemoveDic(Item.Guid);
-                    writer.SetValue(section, "Text", dlg.ItemText);
-                    writer.SetValue(section, "Icon", dlg.ItemIconLocation);
-                    listItem.Text = dlg.ItemText;
-                    listItem.SetOwnedImage(GuidInfo.CloneImage(Item.Guid));
-                }
+                writer.SetValue(section, "Text", dlg.ItemText);
+                writer.SetValue(section, "Icon", dlg.ItemIconLocation);
+                GuidInfo.RemoveDic(Item.Guid);
+                listItem.Text = dlg.ItemText;
+                listItem.SetOwnedImage(GuidInfo.CloneImage(Item.Guid));
             }
         }
 
@@ -252,6 +244,16 @@ namespace ContextMenuX.Controls.Interfaces
                     ToolTipBox.SetToolTip(btnDelete, AppString.Tip.DeleteGuidDic);
                     btnBrowse.Click += (sender, e) => SelectIcon();
                     btnDelete.Click += (sender, e) => this.IsDelete = true;
+                    FormClosing += (_, args) =>
+                    {
+                        if(DialogResult != DialogResult.OK) return;
+                        string parsed = ResourceString.GetDirectString(ItemText);
+                        if(!parsed.IsNullOrWhiteSpace()) { ItemText = parsed; return; }
+                        args.Cancel = true;
+                        AppMessageBox.Show(ItemText.IsNullOrWhiteSpace()
+                            ? AppString.Message.TextCannotBeEmpty : AppString.Message.StringParsingFailed);
+                        txtName.Focus();
+                    };
                 }
 
                 private Image selectedImage;

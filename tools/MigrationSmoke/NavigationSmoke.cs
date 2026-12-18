@@ -44,6 +44,7 @@ internal static class NavigationSmoke
         Environment.SetEnvironmentVariable("LOCALAPPDATA", local);
         Assembly assembly = typeof(HighDpi).Assembly;
         InvokeStatic(assembly, "ContextMenuX.Methods.AppString", "LoadStrings");
+        CheckControlBoundaries(assembly);
         InvokeStatic(assembly, "ContextMenuX.Methods.XmlDicHelper", "ReloadDics");
         CheckDetailedEdit(assembly, profile);
         CheckShellNewOrder(assembly);
@@ -161,7 +162,7 @@ internal static class NavigationSmoke
                     CheckDeferredMenu(List("shellList"), "ShellItem", 9, 8);
                     CheckDeferredMenu(List("shellList"), "ShellExItem", 5, 6);
                 }
-                if(measure && group.Item1 == 0 && i == 11) CheckDeferredMenu(List("shellNewList"), "ShellNewItem", 9);
+                if(measure && group.Item1 == 0 && i == 11) CheckDeferredMenu(List("shellNewList"), "ShellNewItem", 11);
                 if(measure && group.Item1 == 0 && i == 13) CheckDeferredMenu(List("openWithList"), "OpenWithItem", 5);
                 if(group.Item1 == 0 && i == 12) AssertShortcutCount(mainType, form, "sendToList", "SendToItem", 2);
                 if(group.Item1 == 0 && i == 15) AssertShortcutCount(mainType, form, "winXList", "WinXItem", 2);
@@ -329,10 +330,47 @@ internal static class NavigationSmoke
         Console.WriteLine("Detailed edit OK: bounded INI value loads without a write, explicit edits save, and hover removal resets status.");
     }
 
+    private static void CheckControlBoundaries(Assembly assembly)
+    {
+        string literal = new string('A', 2048);
+        if(ResourceString.GetDirectString(literal) != literal) throw new InvalidOperationException("Long literal was truncated.");
+        using var form = new Form { ShowInTaskbar = false };
+        form.AddEscapeButton();
+        using var editor = new TextBox { Multiline = true, WordWrap = false, Size = new Size(120, 50) };
+        form.Controls.Add(editor);
+        editor.SetAutoShowScroll(ScrollBars.Both);
+        editor.Text = string.Join("\r\n", Enumerable.Repeat(new string('x', 100), 12));
+        if(editor.ScrollBars != ScrollBars.Both) throw new InvalidOperationException("One overflow axis was dropped.");
+        editor.Text = "short";
+        if(editor.ScrollBars != ScrollBars.None) throw new InvalidOperationException("Unused scroll bars were retained.");
+        var type = assembly.GetType("ContextMenuX.Controls.DictionariesBox", true)!;
+        using var tabs = (TabControl)Activator.CreateInstance(type)!;
+        form.Controls.Add(tabs);
+        _ = tabs.Handle;
+        var load = type.GetMethod("LoadText")!;
+        load.Invoke(tabs, null);
+        load.Invoke(tabs, null);
+        Application.DoEvents();
+        var page = tabs.TabPages[0].Controls.OfType<RichTextBox>().Single();
+        string initial = page.Text;
+        load.Invoke(tabs, null);
+        Application.DoEvents();
+        if(initial.Length == 0 || page.Text != initial) throw new InvalidOperationException("Duplicate or missing dictionary text.");
+        form.DialogResult = DialogResult.OK;
+        typeof(Form).GetMethod("OnFormClosing", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .Invoke(form, new object[] { new FormClosingEventArgs(CloseReason.UserClosing, false) });
+        if(form.DialogResult != DialogResult.OK) throw new InvalidOperationException("Escape helper replaced a successful result.");
+        Console.WriteLine("Control boundaries OK: resource text, scroll bars, dictionary load and form result.");
+    }
+
     private static void CheckGroupLayout(MyList list)
     {
         var group = list.Controls.OfType<MyListItem>().FirstOrDefault(row => row.Visible && row.GetType().Name == "FoldGroupItem");
-        if(group == null) return;
+        if(group == null)
+        {
+            Console.WriteLine($"SKIP group layout: no visible group in {list.GetType().Name}.");
+            return;
+        }
         var fold = group.GetType().GetProperty("IsFold")!;
         bool initial = (bool)fold.GetValue(group)!;
         foreach(bool value in new[] { !initial, initial })
@@ -372,7 +410,11 @@ internal static class NavigationSmoke
     private static void CheckDeferredMenu(Control list, string type, int count, int detailCount = 7)
     {
         var row = list.Controls.OfType<MyListItem>().FirstOrDefault(item => item.Visible && item.GetType().Name == type);
-        if(row == null) return;
+        if(row == null)
+        {
+            Console.WriteLine($"SKIP deferred menu: no visible {type} on this machine.");
+            return;
+        }
         var menu = row.ContextMenuStrip!;
         if(menu.Items.Count != 0) throw new InvalidOperationException($"Eager menu on {type}.");
         for(int attempt = 0; attempt < 2; attempt++)
@@ -478,6 +520,7 @@ internal static class NavigationSmoke
         Console.WriteLine($"Tab probe: moved={moved}, selected={selected}, formFocus={form.ContainsFocus}, editorFocus={editor.ContainsFocus}");
         if(!moved || !selected || (form.ContainsFocus && !editor.ContainsFocus))
             throw new InvalidOperationException("Tab navigation skipped the offscreen editor.");
+        if(!form.ContainsFocus) Console.WriteLine("SKIP keyboard focus assertion: background window, logical selection verified.");
         form.Close();
         Console.WriteLine("Viewport OK: deferred content, editor selection, button spacing, resize, reorder and hide.");
         Console.WriteLine("Rapid scroll OK: 48 native wheel messages batched into one move, child paint, reversal at boundary and row order.");

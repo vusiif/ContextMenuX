@@ -48,11 +48,9 @@ namespace ContextMenuX.Controls
                         yield return scan;
                         continue;
                     }
-                    string friendly = ResourceString.GetDirectString(entry.FriendlyName);
-                    if(friendly.IsNullOrWhiteSpace() && entry.Fallback.IsNullOrWhiteSpace()) continue;
-                    string text = ShellNewItem.ResolveMenuText(entry.MenuText)
-                        ?? (string.IsNullOrEmpty(friendly) ? entry.Fallback : friendly);
+                    string text = ShellNewItem.DisplayName(entry.MenuText, entry.FriendlyName, entry.Fallback, entry.Extension);
                     var item = new ShellNewItem(this, entry.Path, isLocked, text);
+                    item.SetHint(entry.Conflict, string.IsNullOrWhiteSpace(entry.Fallback));
                     if(item.BeforeSeparator) InsertItem(item, GetItemIndex(Separator));
                     else AddItem(item);
                     yield return null;
@@ -69,14 +67,15 @@ namespace ContextMenuX.Controls
             }
         }
 
-        private sealed record NewMenuEntry(string Path, string FriendlyName, string Fallback, string MenuText);
+        private sealed record NewMenuEntry(string Path, string Extension, string FriendlyName, string Fallback, string MenuText,
+            bool Conflict);
 
         private static IEnumerable<string> GetExtensions(string[] cached, Func<string[]> enumerate)
         {
             if(cached != null)
             {
                 // Preserve the saved order and membership, including an empty locked list.
-                var ordered = cached.ToList();
+                var ordered = cached.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
                 foreach(string fixedName in ShellNewItem.UnableSortExtensions)
                 {
                     int index = ordered.FindIndex(name => string.Equals(name, fixedName, StringComparison.OrdinalIgnoreCase));
@@ -107,69 +106,63 @@ namespace ContextMenuX.Controls
                 string defaultOpenMode = extKey?.GetValue("")?.ToString();
                 if(string.IsNullOrEmpty(defaultOpenMode) || defaultOpenMode.Length > 255 || extKey.SubKeyCount == 0) continue;
                 using var typeKey = extKey.OpenSubKey(defaultOpenMode);
+                var parent = typeKey ?? extKey;
+                bool? conflict = null;
                 foreach(string part in ShellNewItem.SnParts)
                 {
-                    using var key = (typeKey ?? extKey).OpenSubKey(part);
+                    using var key = parent.OpenSubKey(part);
                     if(key == null || !key.GetValueNames().Any(name =>
                         ShellNewItem.EffectValueNames.Contains(name, StringComparer.OrdinalIgnoreCase))) continue;
+                    conflict ??= parent.SubKeyCount >= 2
+                        && parent.GetSubKeyNames().Intersect(ShellNewItem.SnParts, StringComparer.OrdinalIgnoreCase).Count() == 2;
                     using var mode = root.OpenSubKey(defaultOpenMode);
                     if(mode != null)
-                        matches.Enqueue(new NewMenuEntry(key.Name, mode.GetValue("FriendlyTypeName")?.ToString(),
-                            mode.GetValue("")?.ToString(), key.GetValue("MenuText")?.ToString()));
-                    break;
+                        matches.Enqueue(new NewMenuEntry(key.Name, extension, mode.GetValue("FriendlyTypeName")?.ToString(),
+                            mode.GetValue("")?.ToString(), key.GetValue("MenuText")?.ToString(), conflict.Value));
                 }
             }
         }
 
         public void MoveItem(ShellNewItem shellNewItem, bool isUp)
         {
-            int index = this.GetItemIndex(shellNewItem);
-            index += isUp ? -1 : 1;
-            if(index < 0 || index >= this.Controls.Count) return;
-            Control ctr = this.Controls[index];
-            if(ctr is ShellNewItem item && item.CanSort)
+            try
             {
-                string[] order = GetSortOrder();
-                int source = Array.IndexOf(order, shellNewItem.Extension);
-                int destination = Array.IndexOf(order, item.Extension);
-                if(source < 0 || destination < 0) return;
-                (order[source], order[destination]) = (order[destination], order[source]);
+                var rows = Controls.Cast<Control>().ToArray();
+                var names = rows.Select(row => row is ShellNewItem { CanSort: true } item ? item.Extension : null).ToArray();
+                int[] positions = ShellNewSorting.ReorderRows(names, GetItemIndex(shellNewItem), isUp);
+                if(positions == null) return;
+                var reordered = positions.Select(i => rows[i]).ToArray();
+                SaveOrder(ShellNewSorting.MergeOrder(loadedOrder, GetSortOrder(reordered)), false);
+                SuspendLayout();
                 try
                 {
-                    SaveOrder(ShellNewSorting.MergeOrder(loadedOrder, order), false);
-                    this.SetItemIndex(shellNewItem, index);
+                    for(int i = 0; i < reordered.Length; i++)
+                        if(Controls[i] != reordered[i]) Controls.SetChildIndex(reordered[i], i);
                 }
-                catch(Exception exception)
-                {
-                    AppMessageBox.Show("保存新建菜单顺序未完成，请刷新核对。\r\n" + exception.Message);
-                }
+                finally { ResumeLayout(); }
+            }
+            catch(Exception exception)
+            {
+                AppMessageBox.Show("保存新建菜单顺序未完成，请刷新核对。\r\n" + exception.Message);
             }
         }
 
-        private string[] GetSortOrder()
-        {
-            List<string> extensions = new List<string>();
-            for(int i = 2; i < this.Controls.Count; i++)
-            {
-                if(Controls[i] is ShellNewItem item)
-                {
-                    extensions.Add(item.Extension);
-                }
-            }
-            return extensions.ToArray();
-        }
+        private static string[] GetSortOrder(IEnumerable<Control> rows) => rows.OfType<ShellNewItem>()
+            .Select(item => item.Extension).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
 
         private void SaveOrder(string[] order, bool enableLock)
         {
-            ShellNewSorting.Save(ShellNewPath, order, enableLock,
-                values => RegistryEx.SetShellNewOrder(ShellNewPath, loadedOrder, values));
-            loadedOrder = order;
+            ShellNewSorting.Save(ShellNewPath, order, enableLock, values =>
+            {
+                RegistryEx.SetShellNewOrder(ShellNewPath, loadedOrder, values);
+                loadedOrder = values;
+            });
         }
 
         public void SaveSorting() => SaveSorting(false);
 
         private void SaveSorting(bool enableLock) =>
-            SaveOrder(ShellNewSorting.MergeOrder(loadedOrder, GetSortOrder()), enableLock);
+            SaveOrder(ShellNewSorting.MergeOrder(loadedOrder, GetSortOrder(Controls.Cast<Control>())), enableLock);
 
         internal void RemoveFromSorting(string extension)
         {
@@ -195,7 +188,7 @@ namespace ContextMenuX.Controls
                         if(AppMessageBox.Show(AppString.Message.NoOpenModeExtension,
                             MessageBoxButtons.OKCancel) == DialogResult.OK)
                         {
-                            ExternalProgram.ShowOpenWithDialog(extension);
+                            await ExternalProgram.ShowOpenWithDialog(extension);
                         }
                         return;
                     }
@@ -215,6 +208,7 @@ namespace ContextMenuX.Controls
                     try
                     {
                         creatingItem = true;
+                        newItem.Enabled = false;
                         bool useGithub = AppConfig.RequestUseGithub;
                         byte[] bytes = null;
                         string templateInfo;
@@ -235,21 +229,34 @@ namespace ContextMenuX.Controls
                         if(AppMessageBox.Show(templateInfo + "\r\n\r\n新建项将写入当前用户 Classes，并保存创建记录。\r\n"
                             + "若扩展名缺少默认关联，会另存单值记录后补写；两项需分别恢复。\r\n是否继续？",
                             MessageBoxButtons.OKCancel) != DialogResult.OK) return;
+                        if(IsDisposed || newItem.IsDisposed || newItem.Parent != this) return;
+                        if(!string.Equals(openMode, FileExtension.GetOpenMode(extension), StringComparison.OrdinalIgnoreCase))
+                            throw new IOException("下载期间文件关联已变化，请刷新后重试。");
                         RegistryEx.CreateShellNew(extensionPath, openMode, bytes);
                         ShellNewItem item = new ShellNewItem(this, extensionPath + @"\ShellNew");
                         this.AddItem(item);
                         item.Focus();
-                        if(item.ItemText.IsNullOrWhiteSpace())
+                        if(string.Equals(item.Text, extension, StringComparison.OrdinalIgnoreCase))
+                            AppMessageBox.Show("已创建新建项。文件类型缺少显示名称时，资源管理器可能不显示此项。"
+                                + "\r\n工具暂以扩展名显示，未改写共享的文件类型名称。");
+                        if(ShellNewLockItem.IsLocked)
                         {
-                            item.ItemText = FileExtension.GetExtentionInfo(FileExtension.AssocStr.FriendlyDocName, extension);
+                            try { SaveSorting(); }
+                            catch(Exception error)
+                            {
+                                AppMessageBox.Show("新建项已创建，但排序未能确认。请刷新核对排序缓存与操作历史。\r\n" + error.Message);
+                            }
                         }
-                        if(ShellNewLockItem.IsLocked) this.SaveSorting();
                     }
                     catch(Exception error)
                     {
                         if(!IsDisposed) AppMessageBox.Show("新建菜单未全部完成。请刷新核对，并查看操作历史。\r\n" + error.Message);
                     }
-                    finally { creatingItem = false; }
+                    finally
+                    {
+                        creatingItem = false;
+                        if(!newItem.IsDisposed && newItem.Parent == this) newItem.Enabled = true;
+                    }
                 }
             };
         }

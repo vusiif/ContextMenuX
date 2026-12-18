@@ -34,6 +34,19 @@ internal static class ShellNewSortingSmoke
         try
         {
             check(State(path) == "Unlocked", "ShellNew sorting recognizes the initial unlocked cache");
+            using(var user = WindowsIdentity.GetCurrent())
+            {
+                var denied = key.GetAccessControl(AccessSection);
+                denied.AddAccessRule(new RegistryAccessRule(user.User!, RegistryRights.SetValue, AccessControlType.Deny));
+                key.SetAccessControl(denied);
+                try { check(State(path) == "Unavailable", "A per-user deny prevents a misleading unlocked status"); }
+                finally
+                {
+                    var restored = new RegistrySecurity();
+                    restored.SetSecurityDescriptorSddlForm(originalSddl, AccessSection);
+                    key.SetAccessControl(restored);
+                }
+            }
             var refused = Capture(() => Save(path, second, true, _ => throw new IOException("refused")));
             check(refused is IOException && State(path) == "Unlocked" && ReadAcl(key) == originalSddl &&
                 key.GetValue("ContextMenuX.ShellNewSortLock") == null && ((string[])key.GetValue("Classes")!).SequenceEqual(first),
@@ -119,6 +132,16 @@ internal static class ShellNewSortingSmoke
         using(RegistryKey missingKey = RegistryEx.GetRegistryKey(missing))
             check(missingError is IOException && missingKey == null, "Missing cache fails clearly without creating a tree");
 
+        int[]? Move(string?[] rows, int index, bool up) =>
+            (int[]?)Invoke("ShellNewSorting", "ReorderRows", rows, index, up);
+        string?[] pairs = { null, ".A", ".a", ".b", ".B", null, ".c" };
+        check(Move(pairs, 3, true)!.SequenceEqual(new[] { 0, 3, 4, 1, 2, 5, 6 })
+            && Move(pairs, 1, false)!.SequenceEqual(Move(pairs, 4, true)!),
+            "Sorting moves both registrations as one unit in either direction");
+        check(Move(pairs, 2, true) == null && Move(pairs, 4, false) == null && Move(pairs, 6, true) == null,
+            "An extension group cannot cross a fixed item or separator");
+        check(Capture(() => Move(new[] { ".a", ".b", ".A" }, 1, true)) is IOException,
+            "Split duplicate registrations cannot silently change the saved order");
         CheckTemplates(check);
     }
 

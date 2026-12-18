@@ -19,7 +19,7 @@ namespace ContextMenuX.Controls
      * 2.① [DefaultOpenMode]不能为空，[DefaultOpenModePath]必须存在
      *   ② 菜单文本也不可为空
      *   ③ ShellNew项中必须存在 NullFile、Data、FileName、Directory、Command 中的一个或多个键值
-     *   以上三个条件缺一不可，否则菜单不成立
+     *   以上是 Explorer 显示条件。工具仍列出缺少名称的已有注册，便于核对和修复。
      *   
      * 3.菜单名称取值优先级:
      *   ① ShellNew项的 MenuText 键值（必须为带@的资源文件字符串)
@@ -60,6 +60,7 @@ namespace ContextMenuX.Controls
         }
 
         private string regPath;
+        private LinkLabel diagnosticLink;
         public string RegPath
         {
             get => regPath;
@@ -71,6 +72,38 @@ namespace ContextMenuX.Controls
             regPath = path;
             this.Text = itemText ?? this.ItemText;
             this.SetOwnedIcon(ItemIcon, AppImage.NotFound);
+            if(itemText == null) RefreshHint();
+        }
+
+        private void RefreshHint()
+        {
+            if(Owner == null || IsDisposed) return;
+            try
+            {
+                using var alternate = RegistryEx.GetRegistryKey(BackupPath);
+                string mode = DefaultOpenMode;
+                SetHint(alternate != null, !string.IsNullOrWhiteSpace(mode) && !mode.Contains('\\')
+                    && string.IsNullOrWhiteSpace(RegistryEx.ReadRawText($@"{RegistryEx.CLASSES_ROOT}\{mode}", "")));
+            }
+            catch(Exception error)
+            {
+                System.Diagnostics.Trace.WriteLine(error);
+            }
+        }
+
+        internal void SetHint(bool conflict, bool missingName)
+        {
+            string hint = conflict ? (ItemVisible ? "启用项 · 冲突" : "禁用项 · 冲突")
+                : missingName && ItemVisible && Extension.StartsWith(".") ? "检查类型名称" : null;
+            if(hint != null && diagnosticLink == null)
+            {
+                diagnosticLink = new LinkLabel { AutoSize = true, TabStop = false, LinkColor = Color.DarkGoldenrod };
+                diagnosticLink.LinkClicked += (_, _) => ShowDiagnostics();
+                AddCtr(diagnosticLink);
+            }
+            if(diagnosticLink == null) return;
+            diagnosticLink.Text = hint ?? "";
+            diagnosticLink.Visible = hint != null;
         }
 
         public string ValueName => null;
@@ -128,6 +161,15 @@ namespace ContextMenuX.Controls
             set
             {
                 if(value == ItemVisible) return;
+                using(var other = RegistryEx.GetRegistryKey(BackupPath))
+                {
+                    if(other != null)
+                    {
+                        RefreshHint();
+                        throw new IOException($"{Text}（{Extension}）同时存在启用项和禁用项，未覆盖。\r\n"
+                            + $"{RegPath}\r\n{BackupPath}\r\n请点击“冲突”对比两项，再决定要保留哪一项。");
+                    }
+                }
                 RegistryEx.MoveTo(RegPath, BackupPath);
                 this.RegPath = BackupPath;
             }
@@ -140,39 +182,58 @@ namespace ContextMenuX.Controls
             return string.IsNullOrEmpty(text) ? null : text;
         }
 
+        // A missing display name must never cause an implicit edit to a shared ProgID.
+        internal static string DisplayName(string menuText, string friendlyName, string fallback, string extension)
+        {
+            string name = ResolveMenuText(menuText) ?? ResourceString.GetDirectString(friendlyName);
+            if(!string.IsNullOrWhiteSpace(name)) return name;
+            return string.IsNullOrWhiteSpace(fallback) ? extension : fallback;
+        }
+
         public string ItemText
         {
             get
             {
-                string name = ResolveMenuText(Registry.GetValue(RegPath, "MenuText", null)?.ToString());
-                if(name != null) return name;
-                name = Registry.GetValue(DefaultOpenModePath, "FriendlyTypeName", null)?.ToString();
-                name = ResourceString.GetDirectString(name);
-                if(!string.IsNullOrEmpty(name)) return name;
-                name = Registry.GetValue(DefaultOpenModePath, "", null)?.ToString();
-                if(!string.IsNullOrEmpty(name)) return name;
-                return null;
+                string mode = DefaultOpenMode;
+                using var type = string.IsNullOrWhiteSpace(mode) || mode.Contains('\\')
+                    ? null : RegistryEx.GetRegistryKey($@"{RegistryEx.CLASSES_ROOT}\{mode}");
+                return DisplayName(Registry.GetValue(RegPath, "MenuText", null)?.ToString(),
+                    type?.GetValue("FriendlyTypeName")?.ToString(), type?.GetValue("")?.ToString(), Extension);
             }
-            set
+            set => BeginTextEdit(out _)(value);
+        }
+
+        public Action<string> BeginTextEdit(out string initial)
+        {
+            string mode = DefaultOpenMode;
+            if(string.IsNullOrWhiteSpace(mode) || mode.Contains('\\'))
+                throw new IOException("缺少有效的默认文件类型关联，未修改菜单名称。");
+            var menu = RegistryEx.BeginValueEdit(RegPath, "MenuText");
+            var friendly = RegistryEx.BeginValueEdit($@"{RegistryEx.CLASSES_ROOT}\{mode}", "FriendlyTypeName");
+            initial = ResolveMenuText(menu.Text) != null ? menu.Text : friendly.Text ?? Text;
+            return value =>
             {
-                RegistryEx.DeleteValue(RegPath, "MenuText");
-                RegistryEx.SetValue(DefaultOpenModePath, "FriendlyTypeName", value);
-                this.Text = ResourceString.GetDirectString(value);
-            }
+                if(!string.Equals(DefaultOpenMode, mode, StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("文件类型关联已变化，请刷新后重试。");
+                RegistryEx.SaveEdits(friendly.TextChange(DefaultOpenModePath, value), menu.TextChange(RegPath, null));
+                Text = ResourceString.GetDirectString(value);
+            };
         }
 
         public string IconLocation
         {
             get
             {
-                string value = Registry.GetValue(RegPath, "IconPath", null)?.ToString();
+                string value = RegistryEx.ReadRawText(RegPath, "IconPath");
                 if(!value.IsNullOrWhiteSpace()) return value;
-                value = Registry.GetValue($@"{OpenModePath}\DefaultIcon", "", null)?.ToString();
+                value = RegistryEx.ReadRawText($@"{OpenModePath}\DefaultIcon", "");
                 if(!value.IsNullOrWhiteSpace()) return value;
                 return ItemFilePath;
             }
-            set => RegistryEx.SetValue(RegPath, "IconPath", value);
+            set => RegistryEx.SaveEdits(RegistryEx.BeginValueEdit(RegPath, "IconPath").TextChange(RegPath, value));
         }
+
+        public Action<string, int> BeginIconEdit() => ChangeIconMenuItem.EditRegistryIcon(() => RegPath, "IconPath");
 
         public Icon ItemIcon
         {
@@ -224,21 +285,21 @@ namespace ContextMenuX.Controls
 
         public string ItemCommand
         {
-            get => Registry.GetValue(RegPath, "Command", null)?.ToString();
-            set
+            get => RegistryEx.ReadRawText(RegPath, "Command");
+            set => SaveCommand(value, BeginCommandEdit());
+        }
+
+        public RegistryTreeOperations.ValueEdit BeginCommandEdit() => RegistryEx.BeginValueEdit(RegPath, "Command");
+        public void SaveCommand(string command, RegistryTreeOperations.ValueEdit edit)
+        {
+            if(!CanChangeCommand) throw new IOException("新建菜单的命令设置已变化，请刷新后重试。");
+            if(command.IsNullOrWhiteSpace())
             {
-                if(value.IsNullOrWhiteSpace())
-                {
-                    if(Registry.GetValue(RegPath, "NullFile", null) != null)
-                    {
-                        RegistryEx.DeleteValue(RegPath, "Command");
-                    }
-                }
-                else
-                {
-                    RegistryEx.SetValue(RegPath, "Command", value);
-                }
+                if(Registry.GetValue(RegPath, "NullFile", null) == null)
+                    throw new IOException(AppString.Message.CommandCannotBeEmpty);
+                command = null;
             }
+            RegistryEx.SaveEdits(edit.TextChange(RegPath, command));
         }
 
         public bool BeforeSeparator
@@ -291,7 +352,9 @@ namespace ContextMenuX.Controls
             TsiDeleteMe = new DeleteMeMenuItem(this);
             TsiChangeCommand.CommandCanBeEmpty = true;
 
-            ContextMenuStrip.Items.AddRange(new ToolStripItem[] {TsiChangeText,
+            var diagnostics = new ToolStripMenuItem("检查兼容性与重复项…");
+            diagnostics.Click += (_, _) => ShowDiagnostics();
+            ContextMenuStrip.Items.AddRange(new ToolStripItem[] {diagnostics, new ToolStripSeparator(), TsiChangeText,
                 new ToolStripSeparator(), TsiChangeIcon, new ToolStripSeparator(), attributes,
                 new ToolStripSeparator(), details, new ToolStripSeparator(), TsiDeleteMe });
 
@@ -310,6 +373,47 @@ namespace ContextMenuX.Controls
             };
             editData.Click += (sender, e) => EditInitialData();
             beforeSeparator.Click += (sender, e) => MoveWithSeparator(!beforeSeparator.Checked);
+        }
+
+        private void ShowDiagnostics()
+        {
+            try
+            {
+                string path = RegPath;
+                RefreshHint();
+                var conflict = RegistryEx.CompareShellNew(path);
+                if(conflict != null)
+                {
+                    AppMessageBox.Show($"{Text}（{Extension}）\r\n{conflict.Report}\r\n\r\n"
+                        + "如需保留启用项，请在禁用项的齿轮菜单选择“删除”。删除前会再次确认并保存快照。"
+                        + "\r\n本次检查未修改任何内容。");
+                    return;
+                }
+                var result = RegistryEx.InspectShellNewName($@"{RegistryEx.CLASSES_ROOT}\{Extension}", path);
+                string report = result.Report + "\r\n\r\n开关只表示注册状态，不能保证资源管理器或 Directory Opus 会显示此项。";
+                if(result.Repair == null)
+                {
+                    AppMessageBox.Show(report, icon: MessageBoxIcon.Information);
+                    return;
+                }
+                if(AppMessageBox.Show(report + "\r\n\r\n要输入默认名称吗？下一步可预览并取消。",
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Information) != DialogResult.Yes) return;
+                using var dialog = new InputDialog { Title = $"补全 {Extension} 的文件类型名称", Text = result.Suggestion };
+                if(dialog.ShowDialog() != DialogResult.OK) return;
+                string name = dialog.Text.Trim();
+                RegistryTreeOperations.ValidateShellNewName(name);
+                if(AppMessageBox.Show($"将把以下注册表项的空白默认值补为“{name}”\r\n{result.Target}\r\n\r\n"
+                    + "这会影响所有使用该类型的扩展名。系统级注册还可能影响其他用户。"
+                    + "\r\n不会更改默认打开程序或 FriendlyTypeName。可在注册表历史中恢复。\r\n确定写入吗？",
+                    MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+                if(IsDisposed || Parent != Owner || path != RegPath) throw new IOException("选中项已变化，请刷新后重试。");
+                result.Repair(name);
+                RefreshHint();
+                Text = ItemText;
+                AppMessageBox.Show("已补全默认名称。请重新打开目标文件管理器的“新建”菜单核对效果。",
+                    icon: MessageBoxIcon.Information);
+            }
+            catch(Exception error) { AppMessageBox.Show("检查或修复未完成，请刷新并核对历史。\r\n" + error.Message); }
         }
 
         private void EditInitialData()
@@ -351,9 +455,17 @@ namespace ContextMenuX.Controls
         public void DeleteMe()
         {
             RegistryEx.DeleteKeyTree(RegPath, true);
+            AfterDelete();
+        }
+
+        public void AfterDelete()
+        {
             try
             {
                 using var alternate = RegistryEx.GetRegistryKey(BackupPath);
+                if(alternate != null && Owner != null)
+                    foreach(var item in Owner.Controls.OfType<ShellNewItem>())
+                        if(item.RegPath.Equals(BackupPath, StringComparison.OrdinalIgnoreCase)) item.RefreshHint();
                 if(alternate == null && ShellNewList.ShellNewLockItem.IsLocked)
                     Owner.RemoveFromSorting(Extension);
             }

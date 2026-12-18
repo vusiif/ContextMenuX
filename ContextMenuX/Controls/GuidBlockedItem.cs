@@ -91,13 +91,22 @@ namespace ContextMenuX.Controls
 
         public void DeleteMe()
         {
-            if(AppMessageBox.Show(AppString.Message.ConfirmDelete, MessageBoxButtons.YesNo) != DialogResult.Yes) return;
-            try { RegistryEx.SetExtensionBlocked(GuidBlockedList.BlockedPaths, Value, false); }
+            try
+            {
+                string name = Value;
+                var parent = Parent;
+                var paths = GuidBlockedList.BlockedPaths;
+                Action unblock = RegistryEx.PrepareUnblock(paths, name);
+                if(AppMessageBox.Show("将移除以下两个位置中存在的禁用值，扩展可能重新启用。\r\n"
+                    + name + "\r\n" + string.Join("\r\n", paths) + "\r\n是否继续？", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+                if(IsDisposed || parent == null || Parent != parent || name != Value) return;
+                unblock();
+            }
             catch(Exception error) { AppMessageBox.Show(error.Message); return; }
             if(!this.Guid.Equals(Guid.Empty)) ExplorerRestarter.Show();
             int index = this.Parent.Controls.GetChildIndex(this);
             index -= (index < this.Parent.Controls.Count - 1) ? 0 : 1;
-            this.Parent.Controls[index].Focus();
+            if(index >= 0) this.Parent.Controls[index].Focus();
             this.Dispose();
         }
     }

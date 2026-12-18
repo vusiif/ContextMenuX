@@ -33,6 +33,8 @@ dotnet publish ContextMenuX/ContextMenuX.csproj -c Release -p:PublishProfile=Por
 
 发布配置生成 `artifacts/ContextMenuX-10.0.0-win-x64/` 自包含目录包，需整体分发。首次发布需要联网从 NuGet 还原运行时包。
 
+制作干净机测试包时，请使用 PowerShell 7 运行 `./tools/Publish-Portable.ps1 -OutputDirectory <新的输出目录>`。脚本会生成带 `SHA256SUMS.txt` 的 ZIP、校验每个条目并输出包的 SHA-256。完整验证脚本也可加 `-Publish` 在 Release 检查通过后打包。
+
 新增命令编辑器可校验程序路径、显示完整模板和样本预览，并编辑快捷方式工作目录；不会执行校验命令。设置页“操作历史 / 恢复…”可查看树级快照及状态，并恢复到新的或尚不存在的原位置。详见 [10.x 功能进度](docs/features/10_X_FEATURE_PROGRESS.md)；完整 10.0 尚未完成。
 
 已接入保护的单值编辑也会保存快照；历史窗口可还原单个值，保留其他值，并拒绝覆盖外部变化。详见[单值备份与恢复](docs/security/REGISTRY_VALUE_OPERATIONS.md)。部分底层键写入、整体新建和文件操作仍待覆盖。

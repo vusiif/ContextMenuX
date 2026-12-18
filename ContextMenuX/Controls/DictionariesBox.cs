@@ -20,6 +20,7 @@ namespace ContextMenuX.Controls
             this.Font = pageFont;
             Disposed += (_, _) => pageFont.Dispose();
             cms.Items.AddRange(items);
+            Disposed += (_, _) => cms.Dispose();
             for(int i = 0; i < 6; i++)
             {
                 boxs[i] = new ReadOnlyRichTextBox { Parent = pages[i] };
@@ -114,23 +115,24 @@ namespace ContextMenuX.Controls
             }
         }
 
+        readonly bool[] pending = new bool[6];
+
         public void LoadText()
         {
             int index = this.SelectedIndex;
-            if(boxs[index].Text.Length > 0) return;
-            Action<string> action = null;
-            switch(index)
+            if(index < 0 || IsDisposed || Disposing || pending[index] || boxs[index].TextLength > 0) return;
+            string text = GetInitialText();
+            void Render()
             {
-                case 0:
-                case 1:
-                case 2:
-                    action = boxs[index].LoadIni; break;
-                case 3:
-                case 4:
-                case 5:
-                    action = boxs[index].LoadXml; break;
+                pending[index] = false;
+                var box = boxs[index];
+                if(IsDisposed || Disposing || box.IsDisposed || box.TextLength > 0) return;
+                if(index < 3) box.LoadIni(text);
+                else box.LoadXml(text);
             }
-            this.BeginInvoke(action, new[] { GetInitialText() });
+            if(!IsHandleCreated) { Render(); return; }
+            pending[index] = true;
+            BeginInvoke((Action)Render);
         }
     }
 }

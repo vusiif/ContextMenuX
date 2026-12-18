@@ -79,18 +79,25 @@ try {
     $result.stage = 'extract'
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     if(-not $reuseStaging) { [IO.Compression.ZipFile]::ExtractToDirectory($PackagePath, $appRoot) }
-    foreach($line in Get-Content -LiteralPath (Join-Path $appRoot 'SHA256SUMS.txt') -Encoding UTF8) {
+    $manifest = Join-Path $appRoot 'SHA256SUMS.txt'
+    if(-not (Test-Path -LiteralPath $manifest -PathType Leaf)) {
+        throw 'The ZIP is missing SHA256SUMS.txt. Rebuild it with tools/Publish-Portable.ps1.'
+    }
+    $verified = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach($line in Get-Content -LiteralPath $manifest -Encoding UTF8) {
         if($line -notmatch '^([a-fA-F0-9]{64})  (.+)$') { throw 'Invalid payload manifest entry.' }
         $expected = $Matches[1]
         $file = [IO.Path]::GetFullPath((Join-Path $appRoot $Matches[2]))
         if(-not $file.StartsWith($appRoot + '\', [StringComparison]::OrdinalIgnoreCase)) {
             throw 'Payload manifest path escapes application directory.'
         }
+        if(-not $verified.Add($file)) { throw 'Duplicate payload manifest entry.' }
         if((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $expected) {
             throw 'Published file checksum differs.'
         }
         $result.verifiedFiles++
     }
+    if(-not $verified.Contains($appExe)) { throw 'Application missing from payload manifest.' }
     # Avoid network tasks and use only the portable copy's configuration.
     "[General]`r`nLanguage=zh-CN`r`nUpdateFrequency=-1`r`nWinXSortable=0`r`n" |
         Set-Content -LiteralPath (Join-Path $appRoot 'Config\Config.ini') -Encoding Unicode

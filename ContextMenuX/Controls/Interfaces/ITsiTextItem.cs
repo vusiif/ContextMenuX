@@ -9,6 +9,11 @@ namespace ContextMenuX.Controls.Interfaces
     {
         string Text { get; set; }
         string ItemText { get; set; }
+        Action<string> BeginTextEdit(out string initial)
+        {
+            initial = Text;
+            return value => ItemText = value;
+        }
         ChangeTextMenuItem TsiChangeText { get; set; }
     }
 
@@ -18,12 +23,13 @@ namespace ContextMenuX.Controls.Interfaces
         {
             this.Click += (sender, e) =>
             {
-                string name = ChangeText(item.Text);
-                if(name != null)
+                try
                 {
-                    try { item.ItemText = name; }
-                    catch(Exception exception) { AppMessageBox.Show("修改未完成。\r\n" + exception.Message); }
+                    var save = item.BeginTextEdit(out string initial);
+                    string name = ChangeText(initial);
+                    if(name != null && name != initial) save(name);
                 }
+                catch(Exception exception) { AppMessageBox.Show("修改未完成。\r\n" + exception.Message); }
             };
         }
 

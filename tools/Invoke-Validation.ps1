@@ -2,7 +2,8 @@ param(
     [ValidateSet('Debug', 'Release')]
     [string[]] $Configuration = @('Debug', 'Release'),
 
-    [string] $OutputDirectory
+    [string] $OutputDirectory,
+    [switch] $Publish
 )
 
 $ErrorActionPreference = 'Stop'
@@ -26,7 +27,9 @@ function Invoke-Dotnet {
 }
 
 Push-Location -LiteralPath $repo
+$originalTimingMode = $env:CONTEXTMENUX_NAV_TIMINGS
 try {
+    if (!$originalTimingMode) { $env:CONTEXTMENUX_NAV_TIMINGS = 'sidebar' }
     foreach ($config in $Configuration) {
         $migration = Join-Path $results "migration-$config"
         $registry = Join-Path $results "registry-$config"
@@ -49,7 +52,11 @@ try {
             }
         }
         Write-Output "$config passed $($registryResult.Passed) registry checks. All test roots are absent."
+        if ($Publish -and $config -eq 'Release') {
+            & (Join-Path $PSScriptRoot 'Publish-Portable.ps1') -OutputDirectory $results
+        }
     }
 } finally {
+    $env:CONTEXTMENUX_NAV_TIMINGS = $originalTimingMode
     Pop-Location
 }

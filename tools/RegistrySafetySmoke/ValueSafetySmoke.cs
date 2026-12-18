@@ -13,6 +13,7 @@ internal static class ValueSafetySmoke
             child.SetValue("Keep", 1);
         }
         var ops = new RegistryTreeOperations(Path.Combine(output, "value-backups"));
+        ValueEditorSmoke.Run(root, output, check);
         object? Read(string target, string name) { using var key = RegistryEx.GetRegistryKey(target); return key?.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames); }
         void Expect<T>(Action action) where T : Exception
         {

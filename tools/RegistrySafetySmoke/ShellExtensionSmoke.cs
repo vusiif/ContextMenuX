@@ -66,7 +66,7 @@ internal static class ShellExtensionSmoke
 
         MethodInfo transfer = typeof(RegistryTreeOperations).GetMethod("Transfer", BindingFlags.Instance | BindingFlags.NonPublic)!;
         string refusedTarget = scene + @"\ContextMenuHandlers\IdentityChanged";
-        try { transfer.Invoke(ops, new object[] { inactive, refusedTarget, true, false, (Func<RegistryTreeOperations.Tree, bool>)(_ => false) }); throw new InvalidOperationException("Expected source identity refusal"); }
+        try { transfer.Invoke(ops, new object[] { inactive, refusedTarget, true, false, (Func<RegistryTreeOperations.Tree, bool>)(_ => false), false }); throw new InvalidOperationException("Expected source identity refusal"); }
         catch(TargetInvocationException error) when(error.InnerException is IOException) { }
         check(Exists(inactive) && !Exists(refusedTarget), "source identity guard refuses a changed handler before destination creation");
 

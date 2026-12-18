@@ -23,6 +23,7 @@ namespace ContextMenuX.Methods
             using var current = Process.GetCurrentProcess();
             string executable = current.MainModule?.FileName;
             if(string.IsNullOrEmpty(executable)) return false;
+            int session = current.SessionId;
             Process[] candidates = Process.GetProcessesByName(current.ProcessName);
             try
             {
@@ -31,7 +32,8 @@ namespace ContextMenuX.Methods
                     if(process.Id == current.Id) continue;
                     try
                     {
-                        if(string.Equals(process.MainModule?.FileName, executable, StringComparison.OrdinalIgnoreCase))
+                        if(process.SessionId == session
+                            && string.Equals(process.MainModule?.FileName, executable, StringComparison.OrdinalIgnoreCase))
                         {
                             const int SW_RESTORE = 9;
                             ShowWindowAsync(process.MainWindowHandle, SW_RESTORE);
@@ -54,12 +56,20 @@ namespace ContextMenuX.Methods
         }
 
         /// <summary>重启单实例程序</summary>
-        public static void Restart() => Restart(null);
+        public static void Restart()
+        {
+            try { Restart(null); }
+            catch(Exception error) when(error is Win32Exception or IOException or InvalidOperationException or UnauthorizedAccessException)
+            {
+                AppMessageBox.Show("自动重启失败，请手动重启程序。\r\n" + error.Message);
+            }
+        }
 
         internal static string RestartHelper => Path.Combine(Application.StartupPath, ShellCommand.LauncherFileName);
 
         internal static void Restart(Action afterExit)
         {
+            if(!File.Exists(RestartHelper)) throw new FileNotFoundException("找不到重启助手：" + RestartHelper);
             using var current = Process.GetCurrentProcess();
             var start = new ProcessStartInfo(RestartHelper)
             {

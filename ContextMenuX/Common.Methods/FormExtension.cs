@@ -37,7 +37,10 @@ namespace ContextMenuX.Methods
             };
             frm.CancelButton = btn;
             frm.Disposed += (sender, e) => btn.Dispose();
-            frm.FormClosing += (sender, e) => btn.PerformClick();
+            frm.FormClosing += (sender, e) =>
+            {
+                if(!e.Cancel && frm.DialogResult == DialogResult.None) frm.DialogResult = dr;
+            };
         }
     }
 }

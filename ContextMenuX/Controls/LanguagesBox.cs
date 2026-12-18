@@ -23,9 +23,18 @@ namespace ContextMenuX.Controls
             var pageFont = new Font(this.Font.FontFamily, this.Font.Size + 1F);
             this.Font = pageFont;
             Disposed += (_, _) => pageFont.Dispose();
+            Disposed += (_, _) => toolTip.Dispose();
             this.Controls.AddRange(new Control[] { cmbLanguages, btnOpenDir, btnDownLoad, btnTranslate, lblThank, pnlTranslators });
             this.VisibleChanged += (sender, e) => this.SetEnabled(this.Visible);
-            cmbLanguages.SelectionChangeCommitted += (sender, e) => ChangeLanguage();
+            cmbLanguages.SelectionChangeCommitted += (sender, e) =>
+            {
+                try { ChangeLanguage(); }
+                catch(Exception error)
+                {
+                    cmbLanguages.SelectedIndex = GetSelectIndex();
+                    AppMessageBox.Show(error.Message);
+                }
+            };
             btnOpenDir.MouseDown += (sender, e) => ExternalProgram.OpenDirectory(AppConfig.LangsDir);
             lblThank.MouseEnter += (sender, e) => lblThank.ForeColor = Color.FromArgb(0, 162, 255);
             lblThank.MouseLeave += (sender, e) => lblThank.ForeColor = Color.DimGray;
@@ -159,6 +168,7 @@ namespace ContextMenuX.Controls
                 {
                     item.Key.Top = top;
                     pnlTranslators.Controls.Add(item.Key);
+                    if(item.Value.Length == 0) top += item.Key.Height + 10.DpiZoom();
                     foreach(var ctr in item.Value)
                     {
                         ctr.Location = new Point(left, top);
@@ -253,7 +263,11 @@ namespace ContextMenuX.Controls
                     }
                 }
             }
-            finally { if(!IsDisposed) btnDownLoad.Enabled = true; }
+            catch(Exception error)
+            {
+                if(!IsDisposed && !Disposing) AppMessageBox.Show("语言包操作未完成。\r\n" + error.Message);
+            }
+            finally { if(!IsDisposed && !btnDownLoad.IsDisposed) btnDownLoad.Enabled = true; }
         }
 
         sealed class TranslateDialog : CommonDialog
@@ -419,25 +433,33 @@ namespace ContextMenuX.Controls
                     this.ClientSize = new Size(w + 23 * a, h + 3 * 4 * a + 7 * a);
                     this.MinimumSize = this.Size;
 
-                    cmbSections.Items.AddRange(AppString.DefLangReader.Sections);
+                    cmbSections.Items.AddRange(AppString.DefLangReader.Sections
+                        .Where(section => EditingDic[section].Count > 0).ToArray());
                     cmbSections.SelectedIndexChanged += (sender, e) =>
                     {
                         cmbKeys.Items.Clear();
                         cmbKeys.Items.AddRange(AppString.DefLangReader.GetSectionKeys(Section));
-                        cmbKeys.SelectedIndex = 0;
+                        if(cmbKeys.Items.Count > 0) cmbKeys.SelectedIndex = 0;
                     };
                     cmbKeys.SelectedIndexChanged += (sender, e) =>
                     {
+                        if(cmbKeys.SelectedIndex < 0) return;
                         txtDefault.Text = AppString.DefLangReader.GetValue(Section, Key).Replace("\\r", "\r").Replace("\\n", "\n");
                         txtOld.Text = ReferentialWirter.GetValue(Section, Key).Replace("\\r", "\r").Replace("\\n", "\n");
                         txtNew.Text = EditingDic[Section][Key].Replace("\\r", "\r").Replace("\\n", "\n");
                     };
-                    cmbSections.SelectedIndex = 0;
+                    if(cmbSections.Items.Count > 0) cmbSections.SelectedIndex = 0;
+                    else txtNew.Enabled = btnBrowse.Enabled = btnSave.Enabled = false;
 
                     txtOld.TextChanged += (sender, e) => { if(txtNew.Text == string.Empty) txtNew.Text = txtOld.Text; };
                     txtNew.TextChanged += (sender, e) => EditingDic[Section][Key] = txtNew.Text.Replace("\n", "\\n").Replace("\r", "\\r");
-                    btnBrowse.Click += (sender, e) => SelectFile();
-                    btnSave.Click += (sender, e) => Save();
+                    void TryEdit(Action edit)
+                    {
+                        try { edit(); }
+                        catch(Exception error) { AppMessageBox.Show(error.Message); }
+                    }
+                    btnBrowse.Click += (sender, e) => TryEdit(SelectFile);
+                    btnSave.Click += (sender, e) => TryEdit(Save);
                 }
 
                 private void SelectFile()
@@ -459,7 +481,7 @@ namespace ContextMenuX.Controls
                         string language = EditingDic["General"]["Language"];
                         int index = language.IndexOf(' ');
                         if(index > 0) language = language.Substring(0, index);
-                        dlg.FileName = $"{language}.ini";
+                        dlg.FileName = $"{ObjectPath.RemoveIllegalChars(language)}.ini";
                         dlg.InitialDirectory = AppConfig.LangsDir;
                         dlg.Filter = $"{AppString.SideBar.AppLanguage}|*.ini";
                         if(dlg.ShowDialog() != DialogResult.OK) return;

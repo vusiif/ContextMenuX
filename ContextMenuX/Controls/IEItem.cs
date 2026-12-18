@@ -67,12 +67,15 @@ namespace ContextMenuX.Controls
 
         public string ItemCommand
         {
-            get => Registry.GetValue(RegPath, "", null)?.ToString();
-            set
-            {
-                RegistryEx.SetValue(RegPath, "", value);
-                this.SetOwnedIcon(ItemIcon, AppImage.NotFound);
-            }
+            get => RegistryEx.ReadRawText(RegPath, "");
+            set => SaveCommand(value, BeginCommandEdit());
+        }
+
+        public RegistryTreeOperations.ValueEdit BeginCommandEdit() => RegistryEx.BeginValueEdit(RegPath, "");
+        public void SaveCommand(string command, RegistryTreeOperations.ValueEdit edit)
+        {
+            RegistryEx.SaveEdits(edit.TextChange(RegPath, command));
+            SetOwnedIcon(ItemIcon, AppImage.NotFound);
         }
 
         public string SearchText => $@"{AppString.SideBar.IEMenu} {Text}";

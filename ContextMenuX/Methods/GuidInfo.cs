@@ -209,7 +209,7 @@ namespace ContextMenuX.Methods
                 {
                     value = GetAbsStr(guid, value, false);
                     int index = value.LastIndexOf(',');
-                    if(int.TryParse(value.Substring(index + 1), out int iconIndex))
+                    if(index >= 0 && int.TryParse(value.Substring(index + 1), out int iconIndex))
                     {
                         location.IconPath = value.Substring(0, index);
                         location.IconIndex = iconIndex;

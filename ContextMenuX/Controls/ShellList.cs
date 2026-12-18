@@ -166,7 +166,11 @@ namespace ContextMenuX.Controls
         private static string GetShellExPath(string scenePath) => $@"{scenePath}\ShellEx";
         private static string GetSysAssExtPath(string typeName) => typeName != null ? $@"{SYSFILEASSPATH}\{typeName}" : null;
         private static string GetOpenMode(string extension) => FileExtension.GetOpenMode(extension);
-        private static string GetOpenModePath(string extension) => extension != null ? $@"{RegistryEx.CLASSES_ROOT}\{GetOpenMode(extension)}" : null;
+        private static string GetOpenModePath(string extension)
+        {
+            string mode = GetOpenMode(extension);
+            return string.IsNullOrWhiteSpace(mode) ? null : $@"{RegistryEx.CLASSES_ROOT}\{mode}";
+        }
         private static string GetPerceivedType(string extension) => Registry.GetValue($@"{RegistryEx.CLASSES_ROOT}\{extension}", "PerceivedType", null)?.ToString();
 
         public Scenes Scene { get; set; }
@@ -277,7 +281,9 @@ namespace ContextMenuX.Controls
                     this.InsertItem(new SelectItem(Scene), 0);
                     if(Scene == Scenes.CustomExtension && CurrentExtension != null)
                     {
-                        foreach(var step in LoadItems(GetOpenModePath(CurrentExtension))) yield return step;
+                        string associated = GetOpenModePath(CurrentExtension);
+                        if(!string.Equals(associated, scenePath, StringComparison.OrdinalIgnoreCase))
+                            foreach(var step in LoadItems(associated)) yield return step;
                         this.InsertItem(new SelectItem(Scenes.CustomExtensionPerceivedType), 1);
                     }
                     break;
@@ -306,36 +312,27 @@ namespace ContextMenuX.Controls
 
         private IEnumerable<object> LoadShellExItems(string shellExPath)
         {
-            List<string> names = new List<string>();
-            using(RegistryKey shellExKey = RegistryEx.GetRegistryKey(shellExPath))
+            bool isDragDrop = Scene == Scenes.DragDrop;
+            FoldGroupItem groupItem = null;
+            if(isDragDrop)
             {
-                if(shellExKey == null) yield break;
-                bool isDragDrop = Scene == Scenes.DragDrop;
-                Dictionary<string, Guid> dic = ShellExItem.GetPathAndGuids(shellExPath, isDragDrop);
-                FoldGroupItem groupItem = null;
-                if(isDragDrop)
-                {
-                    groupItem = GetDragDropGroupItem(shellExPath);
-                    this.AddItem(groupItem);
-                }
-                foreach(string path in dic.Keys)
-                {
-                    string keyName = RegistryEx.GetKeyName(path);
-                    if(!names.Contains(keyName))
-                    {
-                        yield return null;
-                        ShellExItem item = new ShellExItem(dic[path], path);
-                        if(groupItem != null)
-                        {
-                            item.FoldGroupItem = groupItem;
-                            item.Indent();
-                        }
-                        this.AddItem(item);
-                        names.Add(keyName);
-                    }
-                }
-                groupItem?.SetVisibleWithSubItemCount();
+                // Keep an empty group available for the first handler added on this page.
+                groupItem = GetDragDropGroupItem(shellExPath);
+                this.AddItem(groupItem);
             }
+            // Active and inactive registrations can have identical leaf names.
+            foreach(var entry in ShellExItem.GetPathAndGuids(shellExPath, isDragDrop))
+            {
+                yield return null;
+                ShellExItem item = new ShellExItem(entry.Value, entry.Key);
+                if(groupItem != null)
+                {
+                    item.FoldGroupItem = groupItem;
+                    item.Indent();
+                }
+                this.AddItem(item);
+            }
+            groupItem?.SetVisibleWithSubItemCount();
         }
 
         private FoldGroupItem GetDragDropGroupItem(string shellExPath)
@@ -380,9 +377,8 @@ namespace ContextMenuX.Controls
             {
                 using(RegistryKey key = RegistryEx.GetRegistryKey(ShellItem.CommandStorePath))
                 {
-                    List<string> subKeyNames = key.GetSubKeyNames().ToList();
-                    if(AppConfig.HideSysStoreItems) subKeyNames.RemoveAll(name => name.StartsWith("Windows.", StringComparison.OrdinalIgnoreCase));
-                    if(subKeyNames.Count == 0) btnAddExisting.Visible = false;
+                    btnAddExisting.Visible = key != null && key.GetSubKeyNames()
+                        .Any(name => !AppConfig.HideSysStoreItems || !name.StartsWith("Windows.", StringComparison.OrdinalIgnoreCase));
                 }
             }
             if(!XmlDicHelper.EnhanceMenuPathDic.ContainsKey(scenePath)) btnEnhanceMenu.Visible = false;
@@ -431,24 +427,14 @@ namespace ContextMenuX.Controls
 
             btnEnhanceMenu.MouseDown += (sender, e) =>
             {
-                string tempPath1 = Path.GetTempFileName();
-                string tempPath2 = Path.GetTempFileName();
-                ExternalProgram.ExportRegistry(scenePath, tempPath1);
                 using(EnhanceMenusDialog dlg = new EnhanceMenusDialog())
                 {
                     dlg.ScenePath = scenePath;
                     dlg.ShowDialog();
                 }
-                ExternalProgram.ExportRegistry(scenePath, tempPath2);
-                string str1 = File.ReadAllText(tempPath1);
-                string str2 = File.ReadAllText(tempPath2);
-                File.Delete(tempPath1);
-                File.Delete(tempPath2);
-                if(!str1.Equals(str2))
-                {
-                    MainForm mainForm = (MainForm)this.FindForm();
+                // The scene key may have been created or removed while the dialog was open.
+                if(this.FindForm() is MainForm mainForm && !mainForm.IsDisposed)
                     mainForm.JumpItem(mainForm.ToolBar.SelectedIndex, mainForm.SideBar.SelectedIndex);
-                }
             };
         }
 

@@ -2,6 +2,7 @@
 using ContextMenuX.Methods;
 using ContextMenuX.Controls.Interfaces;
 using Microsoft.Win32;
+using System;
 using System.Drawing;
 using System.IO;
 using System.Windows.Forms;
@@ -142,31 +143,48 @@ namespace ContextMenuX.Controls
                 }
                 return location;
             }
-            set
+        }
+
+        public Action<string, int> BeginIconEdit()
+        {
+            if(!IsShortcut)
             {
-                if(IsShortcut)
+                string IconKey()
                 {
-                    GuardedFiles.Run("SendTo.Icon", new[] { FilePath }, () =>
-                    {
-                        ShellLink.IconLocation = new ShellLink.ICONLOCATION { IconPath = this.IconPath, IconIndex = this.IconIndex };
-                        ShellLink.Save();
-                    });
+                    string type = RegistryEx.ReadRawText($@"{RegistryEx.CLASSES_ROOT}\{FileExtension}", "");
+                    if(string.IsNullOrWhiteSpace(type) || type.Contains('\\'))
+                        throw new IOException("没有可单独修改的文件类型图标。");
+                    return $@"{RegistryEx.CLASSES_ROOT}\{type}\DefaultIcon";
                 }
-                else
+                var save = ChangeIconMenuItem.EditRegistryIcon(IconKey, "", false);
+                if(AppMessageBox.Show("此项不是快捷方式。修改将影响所有使用该文件类型的项目。\r\n"
+                    + IconKey() + "\r\n是否继续？", MessageBoxButtons.YesNo) != DialogResult.Yes) return null;
+                return (file, index) =>
                 {
-                    using(RegistryKey root = Registry.ClassesRoot)
-                    using(RegistryKey extensionKey = root.OpenSubKey(FileExtension))
-                    {
-                        string guidPath = extensionKey?.GetValue("")?.ToString();
-                        if(guidPath != null)
-                        {
-                            string regPath = $@"{root.Name}\{guidPath}\DefaultIcon";
-                            RegistryEx.SetValue(regPath, "", value);
-                            ExplorerRestarter.Show();
-                        }
-                    }
-                }
+                    save(file, index);
+                    ExplorerRestarter.Show();
+                };
             }
+
+            string path = FilePath;
+            byte[] before = ShortcutCommandMenuItem.Hash(path);
+            ShellLink.Load();
+            return (file, index) => GuardedFiles.Run("SendTo.Icon", new[] { path }, () =>
+            {
+                if(path != FilePath || !before.AsSpan().SequenceEqual(ShortcutCommandMenuItem.Hash(path)))
+                    throw new IOException("快捷方式已变化，请刷新后重试。");
+                var previous = ShellLink.IconLocation;
+                try
+                {
+                    ShellLink.IconLocation = new ShellLink.ICONLOCATION { IconPath = file, IconIndex = index };
+                    ShellLink.Save();
+                }
+                catch
+                {
+                    ShellLink.IconLocation = previous;
+                    throw;
+                }
+            });
         }
 
         public string IconPath { get; set; }

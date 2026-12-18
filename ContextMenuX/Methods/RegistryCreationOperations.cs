@@ -232,7 +232,7 @@ namespace ContextMenuX.Methods
         static Backup ReadCreationReceipt(string file, Backup plan)
         {
             Backup actual = ReadBackup(file + ".created.json");
-            if(actual.Source != plan.Source || actual.View != plan.View || !SameData(plan.Tree, actual.Tree))
+            if(actual.Operation != "CreatedState" || actual.Source != plan.Source || actual.View != plan.View || !SameData(plan.Tree, actual.Tree))
                 throw new InvalidDataException("新建结果记录与计划不匹配，不能撤销删除。");
             return actual;
         }

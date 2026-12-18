@@ -25,11 +25,14 @@ namespace ContextMenuX.Methods
             await UpdateLock.WaitAsync();
             try
             {
-                AppConfig.LastCheckUpdateTime = DateTime.Today;
                 string directory = AppConfig.LangsDir;
                 var result = await UpdateLanguagesAsync(directory, AppConfig.RequestUseGithub);
+                if(result.Updated.Count > 0 && result.Failed.Count == 0)
+                    AppConfig.LastCheckUpdateTime = DateTime.Today;
                 if(!isManual) return;
 
+                if(result.Updated.Count == 0 && result.Failed.Count == 0)
+                    AppMessageBox.Show("没有已安装的语言文件，请先在语言页下载语言包。");
                 if(result.Failed.Count > 0)
                     AppMessageBox.Show(AppString.Message.WebDataReadFailed + "\r\n\r\n" + string.Join("\r\n", result.Failed));
                 if(result.Updated.Count > 0)

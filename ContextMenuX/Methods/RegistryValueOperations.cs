@@ -33,24 +33,44 @@ namespace ContextMenuX.Methods
                 checkExpected: true, expected: expected);
         }
 
+        internal Action PrepareUnblock(string machinePath, string userPath, string name)
+        {
+            name = CheckValueName(name);
+            Value Read(string path)
+            {
+                using var key = Open(path);
+                return ReadSingleValue(key, name);
+            }
+            var machine = Read(machinePath);
+            var user = Read(userPath);
+            if(machine == null && user == null) throw new IOException("禁用记录已不存在。");
+            return () => ChangeExtensionBlock(machinePath, userPath, name, false, true, machine, user);
+        }
+
         // Preserve descriptive data on existing blocks. Each changed value keeps its own history.
         public void SetExtensionBlocked(string machinePath, string userPath, string name, bool blocked)
+            => ChangeExtensionBlock(machinePath, userPath, name, blocked, false, null, null);
+
+        void ChangeExtensionBlock(string machinePath, string userPath, string name, bool blocked,
+            bool verify, Value machine, Value user)
         {
             lock(Gate)
             {
                 name = CheckValueName(name);
-                string Apply(string path)
+                string Apply(string path, Value expected)
                 {
                     using var key = Open(path);
                     Value before = ReadSingleValue(key, name);
+                    if(verify && !SameRegistryValue(before, expected))
+                        throw new IOException("禁用记录在确认期间发生变化，请刷新核对。");
                     if(blocked == (before != null)) return null;
                     Value after = blocked ? EncodeValue(name, "", RegistryValueKind.String) : null;
                     return ChangeValue(path, name, after, blocked ? "SetValue" : "DeleteValue",
                         checkExpected: key != null, expected: before, requireNewKey: key == null);
                 }
 
-                string first = Apply(machinePath);
-                try { Apply(userPath); }
+                string first = Apply(machinePath, machine);
+                try { Apply(userPath, user); }
                 catch(Exception error)
                 {
                     if(first != null)
@@ -236,7 +256,21 @@ namespace ContextMenuX.Methods
             if(backup == null || backup.Tree == null || (backup.SchemaVersion != 1 && backup.SchemaVersion != 2 && backup.SchemaVersion != 3))
                 throw new InvalidDataException("注册表数据备份格式无效。");
             ValidateTree(backup.Tree);
-            if(backup.SchemaVersion == 1 && backup.SnapshotKind == "Tree") return;
+            if(backup.SchemaVersion == 1 && backup.SnapshotKind == "Tree")
+            {
+                if(backup.View is not (RegistryView.Registry32 or RegistryView.Registry64)
+                    || backup.Operation is not ("Copy" or "Move" or "Delete" or "RestoreData" or "CreatedState")
+                    || !IsPhysical(backup.Source)
+                    || (backup.Operation is "Copy" or "Move" or "RestoreData" && !IsPhysical(backup.Destination)))
+                    throw new InvalidDataException("注册表树快照的操作、物理路径或视图无效。");
+                return;
+            }
+
+            static bool IsPhysical(string path)
+            {
+                try { return Normalize(path) == path && Parse(path).Hive != RegistryHive.ClassesRoot; }
+                catch(Exception error) when(error is ArgumentException or NotSupportedException) { return false; }
+            }
             if(backup.SchemaVersion == 3 && backup.SnapshotKind == "CreatedTree" && backup.Operation == "CreateTree"
                 && !backup.KeyExistedBefore && (backup.View == RegistryView.Registry32 || backup.View == RegistryView.Registry64)
                 && Normalize(backup.Source) == backup.Source && Parse(backup.Source).Hive != RegistryHive.ClassesRoot) return;

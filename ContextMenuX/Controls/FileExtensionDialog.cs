@@ -9,7 +9,7 @@ namespace ContextMenuX.Controls
     {
         public string Extension
         {
-            get => Selected.Trim();
+            get => Selected?.Trim() ?? string.Empty;
             set => Selected = value?.Trim();
         }
 

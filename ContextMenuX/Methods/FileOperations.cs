@@ -191,25 +191,59 @@ namespace ContextMenuX.Methods
         static void WriteChecked<T>(string file, T value, bool overwrite = false)
         {
             byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(value, Options);
+            string digest = Convert.ToHexString(SHA256.HashData(bytes));
             string temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            string sidecar = file + ".sha256";
+            string hashTemp = temp + ".sha256";
+            void PublishDigest(string text, bool replace)
+            {
+                using(var stream = new FileStream(hashTemp, FileMode.CreateNew, FileAccess.Write))
+                {
+                    stream.Write(System.Text.Encoding.ASCII.GetBytes(text));
+                    stream.Flush(true);
+                }
+                if(replace) SnapshotFile.ReplaceState(hashTemp, sidecar);
+                else File.Move(hashTemp, sidecar);
+            }
             try
             {
                 using(var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write)) { stream.Write(bytes); stream.Flush(true); }
-                if(overwrite) SnapshotFile.ReplaceState(temp, file);
-                else File.Move(temp, file);
-                using(var hashStream = new FileStream(file + ".sha256", overwrite ? FileMode.Create : FileMode.CreateNew, FileAccess.Write))
-                { hashStream.Write(System.Text.Encoding.ASCII.GetBytes(Convert.ToHexString(SHA256.HashData(bytes)))); hashStream.Flush(true); }
+                if(overwrite && File.Exists(file))
+                {
+                    // A crash on either side of the atomic receipt swap must leave a verifiable record.
+                    ReadVerified(file, out string previous);
+                    PublishDigest(previous + "\n" + digest, true);
+                    SnapshotFile.ReplaceState(temp, file);
+                    PublishDigest(digest, true);
+                }
+                else
+                {
+                    PublishDigest(digest, false);
+                    File.Move(temp, file);
+                }
                 _ = ReadChecked<T>(file);
             }
-            finally { if(File.Exists(temp)) File.Delete(temp); }
+            finally
+            {
+                if(File.Exists(temp)) File.Delete(temp);
+                if(File.Exists(hashTemp)) File.Delete(hashTemp);
+            }
         }
-        static T ReadChecked<T>(string file)
+        static T ReadChecked<T>(string file) => JsonSerializer.Deserialize<T>(ReadVerified(file, out _));
+
+        static byte[] ReadVerified(string file, out string digest)
         {
             if(new FileInfo(file).Length > 768L * 1024 * 1024) throw new InvalidDataException("快照文件超过读取上限。");
+            string sidecar = file + ".sha256";
+            if(new FileInfo(sidecar).Length > 256) throw new InvalidDataException("文件校验记录过长。");
             byte[] bytes = File.ReadAllBytes(file);
-            if(!string.Equals(File.ReadAllText(file + ".sha256").Trim(), Convert.ToHexString(SHA256.HashData(bytes)), StringComparison.OrdinalIgnoreCase))
+            digest = Convert.ToHexString(SHA256.HashData(bytes));
+            string[] hashes = File.ReadAllText(sidecar).Trim().Split('\n');
+            bool transition = hashes.Length == 2 && file.EndsWith(".files.json.result.json", StringComparison.OrdinalIgnoreCase)
+                && hashes.All(hash => hash.Length == 64 && hash.All(Uri.IsHexDigit));
+            if((hashes.Length != 1 && !transition) || !hashes.Contains(digest, StringComparer.OrdinalIgnoreCase))
                 throw new InvalidDataException("文件快照校验失败。");
-            return JsonSerializer.Deserialize<T>(bytes);
+            return bytes;
         }
         static string Normalize(string path)
         {

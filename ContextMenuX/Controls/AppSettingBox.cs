@@ -36,7 +36,9 @@ namespace ContextMenuX.Controls
             ToolTipBox.SetToolTip(btnConfigDir, AppString.Menu.FileLocation);
             ToolTipBox.SetToolTip(btnBackupDir, AppString.Menu.FileLocation + "\r\n右键：操作历史与数据恢复");
             ToolTipBox.SetToolTip(chkBackup, "此开关控制附加 .reg 导出；已接入保护的树和单值操作始终保留数据快照。");
-            btnBackupDir.ContextMenuStrip = new ContextMenuStrip();
+            var backupMenu = new ContextMenuStrip();
+            btnBackupDir.ContextMenuStrip = backupMenu;
+            Disposed += (_, _) => backupMenu.Dispose();
             btnBackupDir.ContextMenuStrip.Items.Add("操作历史与数据恢复…", null, (sender, e) =>
             {
                 using(var history = new RegistryHistoryDialog(Path.Combine(AppConfig.BackupDir, "RegistryOperations")))
@@ -78,16 +80,32 @@ namespace ContextMenuX.Controls
             {
                 if(e.Button == MouseButtons.Left) ExternalProgram.OpenDirectory(AppConfig.BackupDir);
             };
-            chkBackup.CheckChanged += () => AppConfig.AutoBackup = chkBackup.Checked;
-            chkProtect.CheckChanged += () => AppConfig.ProtectOpenItem = chkProtect.Checked;
-            chkWinXSortable.CheckChanged += () => AppConfig.WinXSortable = chkWinXSortable.Checked;
-            chkOpenMoreRegedit.CheckChanged += () => AppConfig.OpenMoreRegedit = chkOpenMoreRegedit.Checked;
-            chkTopMost.CheckChanged += () => AppConfig.TopMost = this.FindForm().TopMost = chkTopMost.Checked;
-            chkOpenMoreExplorer.CheckChanged += () => AppConfig.OpenMoreExplorer = chkOpenMoreExplorer.Checked;
-            chkHideDisabledItems.CheckChanged += () => AppConfig.HideDisabledItems = chkHideDisabledItems.Checked;
-            chkHideSysStoreItems.CheckChanged += () => AppConfig.HideSysStoreItems = chkHideSysStoreItems.Checked;
+            void Bind(MyCheckBox box, Action<bool> save)
+            {
+                box.CheckChanged += () =>
+                {
+                    try { save(box.Checked); }
+                    catch(Exception error)
+                    {
+                        box.SetCheckedWithoutNotify(!box.Checked);
+                        AppMessageBox.Show("设置保存失败。\r\n" + error.Message);
+                    }
+                };
+            }
+            Bind(chkBackup, value => AppConfig.AutoBackup = value);
+            Bind(chkProtect, value => AppConfig.ProtectOpenItem = value);
+            Bind(chkWinXSortable, value => AppConfig.WinXSortable = value);
+            Bind(chkOpenMoreRegedit, value => AppConfig.OpenMoreRegedit = value);
+            Bind(chkTopMost, value =>
+            {
+                AppConfig.TopMost = value;
+                if(FindForm() is Form form) form.TopMost = value;
+            });
+            Bind(chkOpenMoreExplorer, value => AppConfig.OpenMoreExplorer = value);
+            Bind(chkHideDisabledItems, value => AppConfig.HideDisabledItems = value);
+            Bind(chkHideSysStoreItems, value => AppConfig.HideSysStoreItems = value);
             cmbRepo.SelectionChangeCommitted += (sender, e) => AppConfig.RequestUseGithub = cmbRepo.SelectedIndex == 0;
-            chkShowFilePath.CheckChanged += () => AppConfig.ShowFilePath = chkShowFilePath.Checked;
+            Bind(chkShowFilePath, value => AppConfig.ShowFilePath = value);
             cmbUpdate.SelectionChangeCommitted += (sender, e) => ChangeUpdateFrequency();
             cmbConfigDir.SelectionChangeCommitted += (sender, e) => ChangeConfigDir();
             cmbEngine.SelectionChangeCommitted += (sender, e) => ChangeEngineUrl();
@@ -222,15 +240,15 @@ namespace ContextMenuX.Controls
             cmbRepo.SelectedIndex = AppConfig.RequestUseGithub ? 0 : 1;
             cmbUpdate.SelectedIndex = GetUpdateSelectIndex();
             cmbEngine.SelectedIndex = GetEngineSelectIndex();
-            chkBackup.Checked = AppConfig.AutoBackup;
-            chkTopMost.Checked = this.FindForm().TopMost;
-            chkProtect.Checked = AppConfig.ProtectOpenItem;
-            chkWinXSortable.Checked = AppConfig.WinXSortable;
-            chkShowFilePath.Checked = AppConfig.ShowFilePath;
-            chkOpenMoreRegedit.Checked = AppConfig.OpenMoreRegedit;
-            chkOpenMoreExplorer.Checked = AppConfig.OpenMoreExplorer;
-            chkHideDisabledItems.Checked = AppConfig.HideDisabledItems;
-            chkHideSysStoreItems.Checked = AppConfig.HideSysStoreItems;
+            chkBackup.SetCheckedWithoutNotify(AppConfig.AutoBackup);
+            chkTopMost.SetCheckedWithoutNotify(FindForm()?.TopMost ?? AppConfig.TopMost);
+            chkProtect.SetCheckedWithoutNotify(AppConfig.ProtectOpenItem);
+            chkWinXSortable.SetCheckedWithoutNotify(AppConfig.WinXSortable);
+            chkShowFilePath.SetCheckedWithoutNotify(AppConfig.ShowFilePath);
+            chkOpenMoreRegedit.SetCheckedWithoutNotify(AppConfig.OpenMoreRegedit);
+            chkOpenMoreExplorer.SetCheckedWithoutNotify(AppConfig.OpenMoreExplorer);
+            chkHideDisabledItems.SetCheckedWithoutNotify(AppConfig.HideDisabledItems);
+            chkHideSysStoreItems.SetCheckedWithoutNotify(AppConfig.HideSysStoreItems);
         }
 
         private void ChangeConfigDir()

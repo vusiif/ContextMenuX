@@ -14,8 +14,9 @@ namespace ContextMenuX.Controls
         {
             this.Guid = guid;
             this.UwpName = uwpName;
+            this.RegPath = UwpHelper.GetRegPath(uwpName, guid);
             this.InitializeComponents();
-            this.Visible = UwpHelper.GetPackageName(uwpName) != null;
+            this.Visible = RegPath != null;
             this.SetOwnedImage(GuidInfo.CloneImage(guid));
             this.Text = this.ItemText;
         }
@@ -45,7 +46,7 @@ namespace ContextMenuX.Controls
         }
 
         public string ItemText => GuidInfo.GetText(Guid);
-        public string RegPath => UwpHelper.GetRegPath(UwpName, Guid);
+        public string RegPath { get; }
         public string ItemFilePath => UwpHelper.GetFilePath(UwpName, Guid);
 
         public string SearchText => Text;
@@ -75,6 +76,11 @@ namespace ContextMenuX.Controls
             TsiDeleteMe = new DeleteMeMenuItem(this);
             TsiRegExport = new RegExportMenuItem(this);
             TsiHandleGuid = new HandleGuidMenuItem(this);
+            ContextMenuStrip.Opening += (_, _) =>
+            {
+                using var key = RegPath == null ? null : RegistryEx.GetRegistryKey(RegPath);
+                TsiDeleteMe.Enabled = key != null;
+            };
 
             this.ContextMenuStrip.Items.AddRange(new ToolStripItem[] { TsiHandleGuid,
                 new ToolStripSeparator(), TsiDetails, new ToolStripSeparator(), TsiDeleteMe });

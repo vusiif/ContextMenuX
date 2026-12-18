@@ -34,6 +34,11 @@ internal static class FileSmoke
         try
         {
             string file = Path.Combine(fixture, "中文 file.bin"), ini = Path.Combine(fixture, "desktop.ini");
+            var generalize = typeof(FileOperations).Assembly.GetType("ContextMenuX.Methods.WinXHasher", true)!
+                .GetMethod("GetGeneralizePath", BindingFlags.Static | BindingFlags.NonPublic)!;
+            string mixedCasePath = Path.Combine(Environment.SystemDirectory.ToLowerInvariant(), "Tool.exe");
+            Check((string?)generalize.Invoke(null, new object[] { mixedCasePath }) == @"{1ac14e77-02e7-4e5d-b744-2eb1ae5198b7}\Tool.exe",
+                "WinX generalizes the System32 prefix regardless of its case");
             // Hold the prepared receipt without delete sharing while the action finishes.
             var lockedOps = new FileOperations(Path.Combine(fixture, "receipts"));
             string receiptTarget = Path.Combine(fixture, "receipt-test.txt");
@@ -92,7 +97,15 @@ internal static class FileSmoke
             }
             var result = JsonSerializer.Deserialize<FileOperations.Result>(originalResult)!;
             result.State = "Prepared";
-            SetResult(JsonSerializer.SerializeToUtf8Bytes(result));
+            byte[] preparing = JsonSerializer.SerializeToUtf8Bytes(result);
+            File.WriteAllText(resultPath + ".sha256", Convert.ToHexString(SHA256.HashData(preparing)) + "\n"
+                + Convert.ToHexString(SHA256.HashData(originalResult)));
+            Check(FileOperations.Status(changed) == "Completed", "transitional checksums verify the published receipt");
+            File.WriteAllBytes(resultPath, preparing);
+            Check(FileOperations.Status(changed) == "Prepared", "transitional checksums retain the previous receipt during an interrupted publication");
+            File.AppendAllText(resultPath, " ");
+            Check(FileOperations.Status(changed) == "Unknown", "transitional checksums reject an unrelated receipt");
+            SetResult(preparing);
             Reject<InvalidDataException>(() => ops.Restore(changed));
             Check(!FileOperations.CanRestore(changed) && File.ReadAllText(file) == "changed",
                 "an incomplete receipt cannot authorize a restore even with an after-list");

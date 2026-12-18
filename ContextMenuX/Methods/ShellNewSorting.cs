@@ -38,6 +38,33 @@ namespace ContextMenuX.Methods
             }
         }
 
+        // Classes stores one position per extension, even when both registrations exist.
+        // Null entries are fixed rows or the separator, and cannot be crossed.
+        internal static int[] ReorderRows(string[] rows, int index, bool up)
+        {
+            if(index < 0 || index >= rows.Length || rows[index] == null) return null;
+            (int Start, int End) Group(int i)
+            {
+                int start = i, end = i + 1;
+                bool Same(string name) => string.Equals(name, rows[i], StringComparison.OrdinalIgnoreCase);
+                while(start > 0 && Same(rows[start - 1])) start--;
+                while(end < rows.Length && Same(rows[end])) end++;
+                if(rows.Count(Same) != end - start)
+                    throw new IOException("同一扩展名的注册项位于不同位置，无法安全排序。请先核对启用与禁用项。");
+                return (start, end);
+            }
+            var source = Group(index);
+            int adjacent = up ? source.Start - 1 : source.End;
+            if(adjacent < 0 || adjacent >= rows.Length || rows[adjacent] == null) return null;
+            var target = Group(adjacent);
+            var left = up ? target : source;
+            var right = up ? source : target;
+            return Enumerable.Range(0, left.Start)
+                .Concat(Enumerable.Range(right.Start, right.End - right.Start))
+                .Concat(Enumerable.Range(left.Start, left.End - left.Start))
+                .Concat(Enumerable.Range(right.End, rows.Length - right.End)).ToArray();
+        }
+
         // Registrations that could not be displayed must not disappear on a reorder.
         internal static string[] MergeOrder(string[] cached, string[] displayed)
         {
@@ -122,8 +149,16 @@ namespace ContextMenuX.Methods
         private static ShellNewSortState ReadState(RegistryKey key, RegistrySecurity security)
         {
             object marker = key.GetValue(LockMarker, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
-            var denies = security.GetAccessRules(true, true, typeof(SecurityIdentifier)).OfType<RegistryAccessRule>()
-                .Where(rule => rule.AccessControlType == AccessControlType.Deny && rule.IdentityReference.Equals(Everyone)).ToArray();
+            var allDenies = security.GetAccessRules(true, true, typeof(SecurityIdentifier)).OfType<RegistryAccessRule>()
+                .Where(rule => rule.AccessControlType == AccessControlType.Deny).ToArray();
+            if(allDenies.Any(rule => !rule.IdentityReference.Equals(Everyone) && PreventsSorting(rule)))
+            {
+                using var identity = WindowsIdentity.GetCurrent();
+                if(allDenies.Any(rule => PreventsSorting(rule) && !rule.IdentityReference.Equals(Everyone) &&
+                    (rule.IdentityReference.Equals(identity.User) || identity.Groups?.Contains(rule.IdentityReference) == true)))
+                    return ShellNewSortState.Unavailable;
+            }
+            var denies = allDenies.Where(rule => rule.IdentityReference.Equals(Everyone)).ToArray();
             int matchingRules = denies.Count(rule => CanMergeWithLock(rule) && rule.RegistryRights == SortDenyRights);
             if(Equals(marker, MarkerVersion) && matchingRules == 1) return ShellNewSortState.ManagedLock;
             if(marker != null && !Equals(marker, MarkerVersion)) return ShellNewSortState.Unavailable;

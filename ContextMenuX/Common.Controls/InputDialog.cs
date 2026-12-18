@@ -41,7 +41,9 @@ namespace ContextMenuX.Controls
                 this.StartPosition = FormStartPosition.CenterParent;
                 this.MaximizeBox = MinimizeBox = ShowIcon = ShowInTaskbar = false;
                 this.Controls.AddRange(new Control[] { txtInput, btnOK, btnCancel });
-                txtInput.Font = new Font(txtInput.Font.FontFamily, txtInput.Font.Size + 2F);
+                var inputFont = new Font(txtInput.Font.FontFamily, txtInput.Font.Size + 2F);
+                txtInput.Font = inputFont;
+                txtInput.Disposed += (_, _) => inputFont.Dispose();
                 txtInput.CanResizeFont();
                 InitializeComponents();
             }

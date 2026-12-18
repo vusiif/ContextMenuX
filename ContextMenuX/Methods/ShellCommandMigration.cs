@@ -13,8 +13,8 @@ namespace ContextMenuX.Methods
         internal static bool TryReadLegacy(string template, out ShellCommand command)
         {
             command = null;
-            if(template == null || !template.StartsWith(LegacyPrefix, StringComparison.Ordinal)
-                || !template.EndsWith(LegacySuffix, StringComparison.Ordinal)
+            if(template == null || !template.StartsWith(LegacyPrefix, StringComparison.OrdinalIgnoreCase)
+                || !template.EndsWith(LegacySuffix, StringComparison.OrdinalIgnoreCase)
                 || template.Length < LegacyPrefix.Length + LegacySuffix.Length
                 || template.AsSpan().IndexOfAny('\r', '\n', '\0') >= 0)
                 return false;

@@ -20,7 +20,6 @@ namespace ContextMenuX.Controls
 
         private void LoadIEItems()
         {
-            List<string> names = new List<string>();
             using(RegistryKey ieKey = RegistryEx.GetRegistryKey(IEPath))
             {
                 if(ieKey == null) return;
@@ -31,13 +30,11 @@ namespace ContextMenuX.Controls
                         if(meKey == null) continue;
                         foreach(string keyName in meKey.GetSubKeyNames())
                         {
-                            if(names.Contains(keyName, StringComparer.OrdinalIgnoreCase)) continue;
                             using(RegistryKey key = meKey.OpenSubKey(keyName))
                             {
-                                if(!string.IsNullOrEmpty(key.GetValue("")?.ToString()))
+                                if(!string.IsNullOrEmpty(key?.GetValue("")?.ToString()))
                                 {
                                     this.AddItem(new IEItem(key.Name));
-                                    names.Add(keyName);
                                 }
                             }
                         }

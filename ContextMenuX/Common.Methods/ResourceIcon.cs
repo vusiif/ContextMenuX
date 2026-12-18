@@ -141,6 +141,8 @@ namespace ContextMenuX.Methods
         {
             if(iconPath.IsNullOrWhiteSpace()) return null;
             iconPath = Environment.ExpandEnvironmentVariables(iconPath).Replace("\"", "");
+            if(string.Equals(iconPath, "imageres.dll", StringComparison.OrdinalIgnoreCase))
+                iconPath = Path.Combine(Environment.SystemDirectory, "imageres.dll");
 
             if(string.Equals(Path.GetFileName(iconPath), "shell32.dll", StringComparison.OrdinalIgnoreCase))
             {

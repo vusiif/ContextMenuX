@@ -45,12 +45,15 @@ namespace ContextMenuX.Controls
             {
                 GuardedFiles.Run("WinX.Name", new[] { FilePath, DesktopIni.GetDesktopIniPath(FilePath) }, () =>
                 {
-                    ShellLink.Description = value;
-                    ShellLink.Save();
+                    using(var edited = new ShellLink(FilePath))
+                    {
+                        edited.Description = value;
+                        edited.Save();
+                    }
                     WinXHasher.HashLnk(FilePath);
-                    ShellLink.Load();
                     DesktopIni.SetLocalizedFileNames(FilePath, value);
                 });
+                ShellLink.Load();
                 this.Text = ResourceString.GetDirectString(value);
                 ExplorerRestarter.Show();
             }
@@ -186,6 +189,10 @@ namespace ContextMenuX.Controls
                         list.SetItemIndex(this, i + 1);
                         this.Visible = !groupItem.IsFold;
                         this.FoldGroupItem = groupItem;
+                        bool sortable = AppConfig.WinXSortable && WinXList.CanSortPaths(Directory.GetFiles(dirPath, "*.lnk"));
+                        foreach(Control child in list.Controls)
+                            if(child is WinXItem link && link.FoldGroupItem == groupItem)
+                                link.BtnMoveDown.Visible = link.BtnMoveUp.Visible = sortable;
                         break;
                     }
                 }
@@ -200,8 +207,8 @@ namespace ContextMenuX.Controls
             if((isUp && index <= 0) || (!isUp && index >= list.Controls.Count - 1)) return;
             index += isUp ? -1 : 1;
             Control ctr = list.Controls[index];
-            if(ctr is WinXGroupItem) return;
-            WinXItem item = (WinXItem)ctr;
+            if(ctr is not WinXItem item || item.FoldGroupItem != FoldGroupItem
+                || !WinXList.CanSortPaths(new[] { FilePath, item.FilePath })) return;
             string name1 = DesktopIni.GetLocalizedFileNames(this.FilePath);
             string name2 = DesktopIni.GetLocalizedFileNames(item.FilePath);
             string fileName1 = $@"{item.FileName.Substring(0, 2)}{this.FileName.Substring(2)}";

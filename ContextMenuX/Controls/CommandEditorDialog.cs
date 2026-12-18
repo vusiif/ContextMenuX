@@ -73,13 +73,8 @@ namespace ContextMenuX.Controls
                 using(var picker = new OpenFileDialog { Filter = "程序|*.exe;*.com|所有文件|*.*" })
                     if(picker.ShowDialog(this) == DialogResult.OK)
                     {
-                        if(ShellCommandMigration.TryReadLauncher(Command, out string launcher, out ShellCommand shell))
-                            Command = CommandTemplate.Compose(launcher, (shell with { FileName = picker.FileName }).Encode());
-                        else
-                        {
-                            CommandTemplate.TrySplit(Command, out _, out string arguments);
-                            Command = CommandTemplate.Compose(picker.FileName, arguments);
-                        }
+                        if(!TryReplaceProgram(picker.FileName))
+                            AppMessageBox.Show("无法安全分离程序和参数。请先修正命令模板，或转换旧 ShellExecute 命令。");
                     }
             };
             migrate.Click += (s, e) =>
@@ -104,6 +99,19 @@ namespace ContextMenuX.Controls
                 DialogResult = DialogResult.OK;
             };
             Inspect();
+        }
+
+        bool TryReplaceProgram(string fileName)
+        {
+            if(ReadOnlyTemplate) return false;
+            if(ShellCommandMigration.TryReadLauncher(Command, out string launcher, out ShellCommand shell))
+                Command = CommandTemplate.Compose(launcher, (shell with { FileName = fileName }).Encode());
+            else if(string.IsNullOrWhiteSpace(Command)) Command = CommandTemplate.Compose(fileName, "");
+            else if(!ShellCommandMigration.TryReadLegacy(Command, out _)
+                && CommandTemplate.TrySplit(Command, out _, out string arguments))
+                Command = CommandTemplate.Compose(fileName, arguments);
+            else return false;
+            return true;
         }
 
         static void Add(TableLayoutPanel panel, Control control, SizeType size, float height = 0)

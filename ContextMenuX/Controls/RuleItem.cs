@@ -4,6 +4,8 @@ using ContextMenuX.Controls.Interfaces;
 using Microsoft.Win32;
 using System;
 using System.Drawing;
+using System.IO;
+using System.Linq;
 using System.Windows.Forms;
 
 namespace ContextMenuX.Controls
@@ -49,10 +51,24 @@ namespace ContextMenuX.Controls
             }
 
             UpdateStyle();
+            bool reverting = false;
             editor.ValueChanged += (sender, e) =>
             {
+                if(reverting) return;
+                try
+                {
+                    writeValue((int)editor.Value);
+                    displayValue = (int)editor.Value;
+                }
+                catch(Exception error)
+                {
+                    reverting = true;
+                    try { editor.Value = displayValue; }
+                    finally { reverting = false; }
+                    editor.Enabled = false;
+                    AppMessageBox.Show("数值保存未完成，请刷新核对。\r\n" + error.Message);
+                }
                 UpdateStyle();
-                writeValue((int)editor.Value);
             };
         }
 
@@ -120,42 +136,49 @@ namespace ContextMenuX.Controls
         public VisibleCheckBox ChkVisible { get; set; }
         public RegLocationMenuItem TsiRegLocation { get; set; }
 
+        private RegistryTreeOperations.ValueEdit[] displayed;
+
+        private RegistryTreeOperations.ValueEdit[] ReadEdits() =>
+            Rules.Select(rule => RegistryEx.BeginValueEdit(rule.RegPath, rule.ValueName, false)).ToArray();
+
+        private static bool Matches(object value, object expected) =>
+            value is byte[] bytes && expected is byte[] other ? bytes.SequenceEqual(other)
+            : value is string text && expected is string otherText ? text.Equals(otherText, StringComparison.OrdinalIgnoreCase)
+            : Equals(value, expected);
+
         public bool ItemVisible
         {
             get
             {
-                for(int i = 0; i < Rules.Length; i++)
+                try
                 {
-                    RegRule rule = Rules[i];
-                    using(RegistryKey key = RegistryEx.GetRegistryKey(rule.RegPath))
+                    displayed = ReadEdits();
+                    for(int i = 0; i < Rules.Length; i++)
                     {
-                        string value = key?.GetValue(rule.ValueName)?.ToString().ToLower();
-                        string turnOnValue = rule.TurnOnValue?.ToString().ToLower();
-                        string turnOffValue = rule.TurnOffValue?.ToString().ToLower();
-                        if(value == null || key.GetValueKind(rule.ValueName) != rule.ValueKind)
-                        {
-                            if(i < Rules.Length - 1) continue;
-                        }
-                        if(value == turnOnValue) return true;
-                        if(value == turnOffValue) return false;
+                        RegRule rule = Rules[i];
+                        var edit = displayed[i];
+                        if(edit.Before == null && i < Rules.Length - 1) continue;
+                        if(edit.Before != null && edit.Before.Kind != rule.ValueKind) return false;
+                        if(Matches(edit.Data, rule.TurnOnValue)) return true;
+                        if(Matches(edit.Data, rule.TurnOffValue)) return false;
+                        if(edit.Before != null && rule.TurnOnValue != null) return false;
                     }
+                    return true;
                 }
-                return true;
+                catch(Exception error)
+                {
+                    displayed = null;
+                    ChkVisible.Enabled = false;
+                    ToolTipBox.SetToolTip(ChkVisible, error.Message);
+                    return false;
+                }
             }
             set
             {
-                foreach(RegRule rule in Rules)
-                {
-                    object data = value ? rule.TurnOnValue : rule.TurnOffValue;
-                    if(data != null)
-                    {
-                        RegistryEx.SetValue(rule.RegPath, rule.ValueName, data, rule.ValueKind);
-                    }
-                    else
-                    {
-                        RegistryEx.DeleteValue(rule.RegPath, rule.ValueName);
-                    }
-                }
+                var edits = displayed ?? ReadEdits();
+                RegistryEx.SaveEdits(Rules.Select((rule, i) => edits[i].Change(
+                    value ? rule.TurnOnValue : rule.TurnOffValue, rule.ValueKind)).ToArray());
+                displayed = null;
                 if(RestartExplorer) ExplorerRestarter.Show();
             }
         }
@@ -284,27 +307,42 @@ namespace ContextMenuX.Controls
             TsiRegLocation = new RegLocationMenuItem(this);
             this.ContextMenuStrip.Items.AddRange(new ToolStripItem[] { new ToolStripSeparator(), TsiRegLocation });
             this.Rule = rule;
-            BindNumberEditor(NudValue, rule.MinValue, rule.MaxValue, ItemValue, rule.DefaultValue, value => ItemValue = value);
+            try
+            {
+                displayed = RegistryEx.BeginValueEdit(RegPath, ValueName, false);
+                int initial = ReadNumber(displayed);
+                BindNumberEditor(NudValue, rule.MinValue, rule.MaxValue, initial, rule.DefaultValue, value => ItemValue = value);
+            }
+            catch(Exception error)
+            {
+                NudValue.Enabled = false;
+                Text += "（无法读取数值）";
+                ToolTipBox.SetToolTip(this, error.Message);
+            }
         }
 
+        private RegistryTreeOperations.ValueEdit displayed;
         public string RegPath => Rule.RegPath;
         public string ValueName => Rule.ValueName;
         public RegRule Rule { get; set; }
 
+        private int ReadNumber(RegistryTreeOperations.ValueEdit edit)
+        {
+            if(edit.Before == null) return Rule.DefaultValue;
+            if(edit.Before.Kind != Rule.ValueKind || !int.TryParse(edit.Data?.ToString(), out int number))
+                throw new InvalidDataException("当前注册表值的类型或内容不符合数字规则。");
+            return Math.Clamp(number, Rule.MinValue, Rule.MaxValue);
+        }
+
         public int ItemValue
         {
-            get
-            {
-                object value = Registry.GetValue(Rule.RegPath, Rule.ValueName, null);
-                if(value == null) return Rule.DefaultValue;
-                int num = Convert.ToInt32(value);
-                if(num > Rule.MaxValue) return Rule.MaxValue;
-                if(num < Rule.MinValue) return Rule.MinValue;
-                else return num;
-            }
+            get => ReadNumber(RegistryEx.BeginValueEdit(RegPath, ValueName, false));
             set
             {
-                RegistryEx.SetValue(Rule.RegPath, Rule.ValueName, value, Rule.ValueKind);
+                if(displayed == null || !NudValue.Enabled) throw new IOException("数值不可编辑，请刷新。");
+                var change = displayed.Change(value, Rule.ValueKind);
+                RegistryEx.SaveEdits(change);
+                displayed = displayed with { Before = change.After, KeyExisted = true };
                 if(RestartExplorer) ExplorerRestarter.Show();
             }
         }
@@ -316,6 +354,7 @@ namespace ContextMenuX.Controls
         {
             public string RegPath { get; set; }
             public string ValueName { get; set; }
+            public RegistryValueKind ValueKind { get; set; }
         }
 
         readonly Label LblValue = new Label
@@ -341,14 +380,13 @@ namespace ContextMenuX.Controls
             LblValue.Disposed += (_, _) => valueFont.Dispose();
             LblValue.MouseDown += (sender, e) =>
             {
-                using(InputDialog dlg = new InputDialog())
+                try
                 {
-                    dlg.Title = AppString.Menu.ChangeText;
-                    dlg.Text = ItemValue;
-                    if(dlg.ShowDialog() != DialogResult.OK) return;
-                    ItemValue = dlg.Text;
-                    LblValue.Text = dlg.Text;
+                    var edit = RegistryEx.BeginValueEdit(RegPath, ValueName, false);
+                    using var dlg = new InputDialog { Title = AppString.Menu.ChangeText, Text = edit.Text ?? "" };
+                    if(dlg.ShowDialog() == DialogResult.OK && edit.Text != dlg.Text) SaveText(edit, dlg.Text);
                 }
+                catch(Exception error) { AppMessageBox.Show("文本保存未完成，请刷新核对。\r\n" + error.Message); }
             };
         }
 
@@ -358,12 +396,16 @@ namespace ContextMenuX.Controls
 
         public string ItemValue
         {
-            get => Registry.GetValue(Rule.RegPath, Rule.ValueName, null)?.ToString();
-            set
-            {
-                RegistryEx.SetValue(Rule.RegPath, Rule.ValueName, value);
-                if(RestartExplorer) ExplorerRestarter.Show();
-            }
+            get => RegistryEx.ReadRawText(RegPath, ValueName);
+            set => SaveText(RegistryEx.BeginValueEdit(RegPath, ValueName, false), value);
+        }
+
+        private void SaveText(RegistryTreeOperations.ValueEdit edit, string value)
+        {
+            RegistryEx.SaveEdits(edit.TextChange(RegPath, value, Rule.ValueKind == RegistryValueKind.ExpandString
+                ? RegistryValueKind.ExpandString : RegistryValueKind.String));
+            LblValue.Text = value;
+            if(RestartExplorer) ExplorerRestarter.Show();
         }
     }
 

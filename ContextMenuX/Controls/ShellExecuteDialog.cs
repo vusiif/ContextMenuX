@@ -32,11 +32,9 @@ namespace ContextMenuX.Controls
             foreach(string text in new[] { fileName, arguments, verb, directory })
                 if(text != null && text.IndexOfAny(new[] { '\r', '\n', '\0' }) >= 0)
                     throw new ArgumentException("ShellExecute 参数不能包含换行或空字符。");
-            if(ObjectPath.GetFullFilePath(fileName, out string filePath))
-            {
+            // Keep variable paths for the launcher. An omitted directory stays unspecified.
+            if(fileName?.Contains('%') == false && ObjectPath.GetFullFilePath(fileName, out string filePath))
                 fileName = filePath;
-                directory ??= Path.GetDirectoryName(filePath);
-            }
             var command = new ShellCommand(fileName ?? "", arguments ?? "", verb ?? "", windowStyle, directory ?? "");
             return CommandTemplate.Compose(Path.Combine(Application.StartupPath, ShellCommand.LauncherFileName), command.Encode());
         }

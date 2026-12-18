@@ -19,6 +19,7 @@ namespace ContextMenuX.Controls.Interfaces
         {
             item.ContextMenuStrip.Opening += (sender, e) =>
             {
+                if(string.IsNullOrEmpty(item.RegPath)) { this.Visible = false; return; }
                 using(var key = RegistryEx.GetRegistryKey(item.RegPath))
                     this.Visible = key != null;
             };
@@ -28,22 +29,19 @@ namespace ContextMenuX.Controls.Interfaces
                 {
                     string date = DateTime.Today.ToString("yyyy-MM-dd");
                     string time = DateTime.Now.ToString("HH.mm.ss");
-                    string filePath = $@"{AppConfig.BackupDir}\{date}\{item.Text} - {time}.reg";
-                    string dirPath = Path.GetDirectoryName(filePath);
-                    string fileName = Path.GetFileName(filePath);
-                    Directory.CreateDirectory(dirPath);
-                    dlg.FileName = fileName;
-                    dlg.InitialDirectory = dirPath;
-                    dlg.Filter = $"{AppString.Dialog.RegistryFile}|*.reg";
-                    if(dlg.ShowDialog() == DialogResult.OK)
+                    string dirPath = Path.Combine(AppConfig.BackupDir, date);
+                    try
                     {
-                        try { ExternalProgram.ExportRegistry(item.RegPath, dlg.FileName); }
-                        catch(Exception exception) { AppMessageBox.Show("导出未完成。\r\n" + exception.Message); }
+                        FileOperations.CheckSafePath(dirPath);
+                        bool existed = Directory.Exists(dirPath);
+                        Directory.CreateDirectory(dirPath);
+                        dlg.FileName = $"{ObjectPath.RemoveIllegalChars(item.Text ?? "")} - {time}.reg";
+                        dlg.InitialDirectory = dirPath;
+                        dlg.Filter = $"{AppString.Dialog.RegistryFile}|*.reg";
+                        if(dlg.ShowDialog() == DialogResult.OK) ExternalProgram.ExportRegistry(item.RegPath, dlg.FileName);
+                        if(!existed && Directory.GetFileSystemEntries(dirPath).Length == 0) Directory.Delete(dirPath);
                     }
-                    if(Directory.GetFileSystemEntries(dirPath).Length == 0)
-                    {
-                        Directory.Delete(dirPath);
-                    }
+                    catch(Exception exception) { AppMessageBox.Show("导出未完成。\r\n" + exception.Message); }
                 }
             };
         }

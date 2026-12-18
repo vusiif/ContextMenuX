@@ -185,6 +185,7 @@ namespace ContextMenuX.Controls
                                     {
                                         RegPath = GetRuleFullRegPath(ruleXE.GetAttribute("RegPath")),
                                         ValueName = ruleXE.GetAttribute("ValueName"),
+                                        ValueKind = XmlDicHelper.GetValueKind(ruleXE.GetAttribute("ValueKind"), RegistryValueKind.String)
                                     };
                                     ruleItem = new StringRegRuleItem(rule, info);
                                 }
@@ -229,7 +230,11 @@ namespace ContextMenuX.Controls
                             ruleItem.HasImage = ruleItem.Image != null;
                             ruleItem.Indent();
                         }
-                        catch { ruleItem?.Dispose(); }
+                        catch(Exception error)
+                        {
+                            System.Diagnostics.Trace.WriteLine(error);
+                            ruleItem?.Dispose();
+                        }
                     }
                 }
             }

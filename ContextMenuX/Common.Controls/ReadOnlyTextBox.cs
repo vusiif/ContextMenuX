@@ -15,7 +15,9 @@ namespace ContextMenuX.Controls
             this.BackColor = Color.White;
             this.ForeColor = Color.FromArgb(80, 80, 80);
             this.Font = SystemFonts.MenuFont;
-            this.Font = new Font(this.Font.FontFamily, this.Font.Size + 1F);
+            var font = new Font(this.Font.FontFamily, this.Font.Size + 1F);
+            this.Font = font;
+            Disposed += (_, _) => font.Dispose();
         }
 
         const int WM_SETFOCUS = 0x0007;
@@ -50,7 +52,9 @@ namespace ContextMenuX.Controls
             this.BorderStyle = BorderStyle.None;
             this.ForeColor = Color.FromArgb(80, 80, 80);
             this.Font = SystemFonts.MenuFont;
-            this.Font = new Font(this.Font.FontFamily, this.Font.Size + 1F);
+            var font = new Font(this.Font.FontFamily, this.Font.Size + 1F);
+            this.Font = font;
+            Disposed += (_, _) => font.Dispose();
         }
 
         const int WM_SETFOCUS = 0x0007;
