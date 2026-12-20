@@ -23,7 +23,7 @@ namespace ContextMenuX.Methods
                 string[] files = paths.Select(Normalize).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
                 if(files.Length == 0 || files.Length > 32) throw new ArgumentException("一次文件操作需要 1–32 个明确路径。");
                 foreach(string file in files)
-                    if(file.Equals(BackupDirectory, StringComparison.OrdinalIgnoreCase) || file.StartsWith(BackupDirectory + "\\", StringComparison.OrdinalIgnoreCase))
+                if(Within(file, BackupDirectory))
                         throw new InvalidOperationException("操作目标不能位于备份目录内。");
                 var snapshot = new Snapshot { Operation = operation, Before = files.Select(Capture).ToArray() };
                 Snapshot roundTrip = JsonSerializer.Deserialize<Snapshot>(JsonSerializer.SerializeToUtf8Bytes(snapshot, Options));
@@ -190,10 +190,12 @@ namespace ContextMenuX.Methods
         }
         static void WriteChecked<T>(string file, T value, bool overwrite = false)
         {
+            CheckSafePath(file);
             byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(value, Options);
             string digest = Convert.ToHexString(SHA256.HashData(bytes));
             string temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
             string sidecar = file + ".sha256";
+            CheckSafePath(sidecar);
             string hashTemp = temp + ".sha256";
             void PublishDigest(string text, bool replace)
             {
@@ -233,12 +235,10 @@ namespace ContextMenuX.Methods
 
         static byte[] ReadVerified(string file, out string digest)
         {
-            if(new FileInfo(file).Length > 768L * 1024 * 1024) throw new InvalidDataException("快照文件超过读取上限。");
             string sidecar = file + ".sha256";
-            if(new FileInfo(sidecar).Length > 256) throw new InvalidDataException("文件校验记录过长。");
-            byte[] bytes = File.ReadAllBytes(file);
+            byte[] bytes = SnapshotFile.ReadBounded(file, 768 * 1024 * 1024);
             digest = Convert.ToHexString(SHA256.HashData(bytes));
-            string[] hashes = File.ReadAllText(sidecar).Trim().Split('\n');
+            string[] hashes = SnapshotFile.ReadText(sidecar, 256).Trim().Split('\n');
             bool transition = hashes.Length == 2 && file.EndsWith(".files.json.result.json", StringComparison.OrdinalIgnoreCase)
                 && hashes.All(hash => hash.Length == 64 && hash.All(Uri.IsHexDigit));
             if((hashes.Length != 1 && !transition) || !hashes.Contains(digest, StringComparer.OrdinalIgnoreCase))
@@ -247,8 +247,11 @@ namespace ContextMenuX.Methods
         }
         static string Normalize(string path)
         {
-            if(string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path) || path.StartsWith(@"\\", StringComparison.Ordinal)
-                || path.IndexOf(':', 2) >= 0) throw new ArgumentException("需要本地绝对路径，不接受网络、设备路径或备用数据流。");
+            if(string.IsNullOrWhiteSpace(path)) throw new ArgumentException("需要本地绝对路径。");
+            path = path.Replace('/', '\\');
+            if(!Path.IsPathFullyQualified(path) || path.Length < 3 || !char.IsAsciiLetter(path[0]) ||
+                path[1] != ':' || path[2] != '\\' || path.IndexOf(':', 2) >= 0)
+                throw new ArgumentException("需要本地绝对路径，不接受网络、设备路径或备用数据流。");
             string relative = path.Substring(Path.GetPathRoot(path).Length);
             if(relative.Split(new[] { '\\', '/' }).Any(part => part.EndsWith(" ", StringComparison.Ordinal) || part.EndsWith(".", StringComparison.Ordinal)))
                 throw new ArgumentException("拒绝含末尾空格或句点的路径段，避免 Windows 路径别名越过边界。");

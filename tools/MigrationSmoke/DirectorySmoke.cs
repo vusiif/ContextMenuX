@@ -38,7 +38,11 @@ internal static class DirectorySmoke
         try
         {
             string original = Tree(root);
-            string move = ops.MoveDirectory(scope, root, renamed);
+            var nestedBackups = new FileOperations(Path.Combine(root, "Backups") + "\\");
+            Reject<InvalidOperationException>(() => nestedBackups.DeleteDirectory(scope + "\\", root + "\\"));
+            Check(Tree(root) == original, "A directory operation cannot include its backup folder with trailing separators");
+            Reject<InvalidDataException>(() => ops.MoveDirectory(Path.GetPathRoot(scope)!, root, renamed));
+            string move = ops.MoveDirectory(scope + "\\", root + "\\", renamed + "\\");
             Check(!Directory.Exists(root) && Tree(renamed) == original, "bounded group move preserves files, empty directories and metadata");
             ops.Restore(move);
             Check(Directory.Exists(root) && !Directory.Exists(renamed) && Tree(root) == original, "group rename can be restored through native directory move");

@@ -6,6 +6,25 @@ namespace ContextMenuX.Methods
 {
     internal static class SnapshotFile
     {
+        internal static byte[] ReadBounded(string path, int maxBytes)
+        {
+            if(!Path.IsPathFullyQualified(path)) path = Path.GetFullPath(path);
+            FileOperations.CheckSafePath(path);
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            long length = stream.Length;
+            if(length > maxBytes) throw new InvalidDataException("快照或校验文件超过读取上限。");
+            byte[] data = new byte[(int)length];
+            stream.ReadExactly(data);
+            if(stream.ReadByte() != -1) throw new IOException("快照在读取期间发生变化。");
+            return data;
+        }
+
+        internal static string ReadText(string path, int maxBytes)
+        {
+            using var reader = new StreamReader(new MemoryStream(ReadBounded(path, maxBytes)));
+            return reader.ReadToEnd();
+        }
+
         // Only retry the atomic replacement of a state record, never the recorded operation.
         internal static void ReplaceState(string temp, string destination)
         {
@@ -17,6 +36,8 @@ namespace ContextMenuX.Methods
             {
                 try
                 {
+                    FileOperations.CheckSafePath(temp);
+                    FileOperations.CheckSafePath(destination);
                     File.Move(temp, destination, true);
                     return;
                 }

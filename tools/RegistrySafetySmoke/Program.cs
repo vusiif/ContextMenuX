@@ -47,6 +47,39 @@ internal static class Program
             string copyBackup = operations.Copy(source, Root + @"\Copy");
             Check(Data(source) == original && Data(Root + @"\Copy") == original, "Copy preserves kinds, raw ExpandString, values and empty children");
             Check(File.Exists(copyBackup + ".sha256") && File.ReadAllText(copyBackup).Contains("SecurityDescriptor"), "Durable backup and ACL metadata exist");
+            string expandedDigest = Path.Combine(output, "oversized-digest.registry.json");
+            File.Copy(copyBackup, expandedDigest);
+            File.WriteAllText(expandedDigest + ".sha256", new string(' ', 257) + File.ReadAllText(copyBackup + ".sha256"));
+            Reject<InvalidDataException>(() => RegistryTreeOperations.InspectBackup(expandedDigest));
+            string expandedSnapshot = Path.Combine(output, "oversized.registry.json");
+            using(var stream = File.Create(expandedSnapshot)) stream.SetLength(64L * 1024 * 1024 + 1);
+            Reject<InvalidDataException>(() => RegistryTreeOperations.InspectBackup(expandedSnapshot));
+            string statePath = copyBackup + ".state.json";
+            byte[] originalState = File.ReadAllBytes(statePath);
+            try
+            {
+                File.WriteAllText(statePath, new string(' ', 128 * 1024 + 1));
+                Check(RegistryTreeOperations.InspectBackup(copyBackup).State == "Unknown",
+                    "Unreadable or oversized advisory state does not invalidate a verified snapshot");
+            }
+            finally { File.WriteAllBytes(statePath, originalState); }
+            Check(RegistryTreeOperations.InspectBackup(copyBackup).State == "Completed",
+                "Historical snapshot and original state remain readable after size rejection");
+            string linkPath = Path.Combine(output, "backup-alias");
+            bool createdLink = false;
+            try
+            {
+                try { Directory.CreateSymbolicLink(linkPath, operations.BackupDirectory); createdLink = true; }
+                catch(Exception error) when(error is IOException or UnauthorizedAccessException)
+                { Console.WriteLine("SKIP registry backup link: " + error.Message); }
+                if(createdLink)
+                {
+                    Reject<IOException>(() => RegistryTreeOperations.InspectBackup(Path.Combine(linkPath, Path.GetFileName(copyBackup))));
+                    Reject<IOException>(() => new RegistryTreeOperations(linkPath).Copy(source, Root + @"\LinkedBackupTarget"));
+                    Check(!Exists(Root + @"\LinkedBackupTarget"), "A linked backup directory is rejected before the registry changes");
+                }
+            }
+            finally { if(createdLink) Directory.Delete(linkPath); }
 
             Reject<IOException>(() => operations.Copy(source, Root + @"\Copy"));
             Check(Data(Root + @"\Copy") == original, "Existing destination is not overwritten");

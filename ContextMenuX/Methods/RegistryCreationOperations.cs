@@ -2,7 +2,6 @@ using Microsoft.Win32;
 using System;
 using System.IO;
 using System.Linq;
-using System.Security.Cryptography;
 using System.Text.Json;
 
 namespace ContextMenuX.Methods
@@ -223,10 +222,7 @@ namespace ContextMenuX.Methods
         {
             string receipt = file + ".created.json";
             byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(actual, JsonOptions);
-            using(var stream = new FileStream(receipt, FileMode.CreateNew, FileAccess.Write)) { stream.Write(bytes); stream.Flush(true); }
-            using(var stream = new FileStream(receipt + ".sha256", FileMode.CreateNew, FileAccess.Write))
-            { stream.Write(System.Text.Encoding.ASCII.GetBytes(Convert.ToHexString(SHA256.HashData(bytes)))); stream.Flush(true); }
-            _ = ReadBackup(receipt);
+            WriteBackupFiles(receipt, bytes);
         }
 
         static Backup ReadCreationReceipt(string file, Backup plan)

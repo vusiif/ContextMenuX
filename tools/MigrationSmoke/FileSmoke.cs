@@ -33,6 +33,18 @@ internal static class FileSmoke
         }
         try
         {
+            bool started = false;
+            void MarkStarted() => started = true;
+            Reject<ArgumentException>(() => ops.Execute("NonLocalPath", new[] { "//example.invalid/share/item" }, MarkStarted));
+            Reject<ArgumentException>(() => ops.Execute("DevicePath", new[] { "//?/C:/fixture/item" }, MarkStarted));
+            string backupDir = Path.Combine(fixture, "Snapshots");
+            var trailingBackup = new FileOperations(backupDir + Path.DirectorySeparatorChar);
+            Reject<InvalidOperationException>(() => trailingBackup.Execute("ReservedPath",
+                new[] { Path.Combine(backupDir, "item") }, MarkStarted));
+            Check(!started && !Directory.Exists(backupDir), "Non-local paths and backup descendants are rejected before capture or action");
+            trailingBackup.Execute("SiblingPath", new[] { Path.Combine(fixture, "SnapshotsSibling", "item") }, MarkStarted);
+            Check(started, "Backup protection allows a sibling with the same prefix");
+
             string file = Path.Combine(fixture, "中文 file.bin"), ini = Path.Combine(fixture, "desktop.ini");
             var generalize = typeof(FileOperations).Assembly.GetType("ContextMenuX.Methods.WinXHasher", true)!
                 .GetMethod("GetGeneralizePath", BindingFlags.Static | BindingFlags.NonPublic)!;

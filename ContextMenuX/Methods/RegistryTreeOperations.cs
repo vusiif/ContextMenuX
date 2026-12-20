@@ -17,6 +17,9 @@ namespace ContextMenuX.Methods
     {
         private static readonly object Gate = new object();
         private static readonly JsonSerializerOptions JsonOptions = new JsonSerializerOptions { WriteIndented = true };
+        private const int MaxSnapshotBytes = 64 * 1024 * 1024;
+        private const int MaxTreeEntries = 32768;
+        private const int MaxStatusBytes = 128 * 1024;
         public string BackupDirectory { get; }
         public RegistryView View { get; }
 
@@ -35,28 +38,26 @@ namespace ContextMenuX.Methods
         /// <summary>Reads and verifies a snapshot without opening or modifying the registry.</summary>
         public static RegistryBackupInfo InspectBackup(string file)
         {
-            file = Path.GetFullPath(file);
             Backup backup = ReadBackup(file, out string checksum);
+            file = Path.GetFullPath(file);
             string state = "Unknown";
             string error = null;
-            if(File.Exists(file + ".state.json"))
+            try
             {
-                try
+                using(var document = JsonDocument.Parse(SnapshotFile.ReadBounded(file + ".state.json", MaxStatusBytes)))
                 {
-                    using(var document = JsonDocument.Parse(File.ReadAllBytes(file + ".state.json")))
+                    if(document.RootElement.TryGetProperty("State", out var value))
                     {
-                        if(document.RootElement.TryGetProperty("State", out var value))
-                        {
-                            string candidate = value.GetString();
-                            if(new[] { "Prepared", "DestinationVerified", "Completed", "Failed" }.Contains(candidate)) state = candidate;
-                        }
-                        if(document.RootElement.TryGetProperty("Error", out var issue) && issue.ValueKind == JsonValueKind.String)
-                            error = issue.GetString();
+                        string candidate = value.GetString();
+                        if(new[] { "Prepared", "DestinationVerified", "Completed", "Failed" }.Contains(candidate)) state = candidate;
                     }
+                    if(document.RootElement.TryGetProperty("Error", out var issue) && issue.ValueKind == JsonValueKind.String)
+                        error = issue.GetString();
                 }
-                catch(Exception exception) when(exception is IOException || exception is JsonException || exception is InvalidOperationException || exception is UnauthorizedAccessException)
-                { error = "状态文件无法读取：" + exception.Message; }
             }
+            catch(FileNotFoundException) { }
+            catch(Exception exception) when(exception is IOException or InvalidDataException or JsonException or InvalidOperationException or UnauthorizedAccessException)
+            { error = "状态文件无法读取：" + exception.Message; }
             string relatedFiles = null;
             if(backup.SnapshotKind == "CreatedTree")
             {
@@ -284,10 +285,12 @@ namespace ContextMenuX.Methods
 
         private string SaveBackup(Backup backup)
         {
+            FileOperations.CheckSafePath(BackupDirectory);
             Directory.CreateDirectory(BackupDirectory);
             string file = Path.Combine(BackupDirectory, DateTime.UtcNow.ToString("yyyyMMddTHHmmssfff")
                 + "-" + Guid.NewGuid().ToString("N") + ".registry.json");
             byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(backup, JsonOptions);
+            if(bytes.Length > MaxSnapshotBytes) throw new InvalidDataException("注册表快照过大，未执行修改。");
             Backup roundTrip = JsonSerializer.Deserialize<Backup>(bytes);
             if(roundTrip == null || !SameSnapshot(backup.Tree, roundTrip.Tree)
                 || backup.Source != roundTrip.Source || backup.Destination != roundTrip.Destination
@@ -296,30 +299,37 @@ namespace ContextMenuX.Methods
             ValidateBackup(roundTrip);
             if(backup.ValueName != roundTrip.ValueName || !SameRegistryValue(backup.AfterValue, roundTrip.AfterValue))
                 throw new InvalidDataException("单值快照无法无损编码，未执行注册表修改。");
-            using(var stream = new FileStream(file, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
-            {
-                stream.Write(bytes);
-                stream.Flush(true);
-            }
-            if(!bytes.SequenceEqual(File.ReadAllBytes(file))) throw new IOException("备份写入校验失败，未执行注册表修改。");
-            using(var stream = new FileStream(file + ".sha256", FileMode.CreateNew, FileAccess.Write, FileShare.Read))
-            {
-                byte[] hash = System.Text.Encoding.ASCII.GetBytes(Convert.ToHexString(SHA256.HashData(bytes)));
-                stream.Write(hash);
-                stream.Flush(true);
-            }
-            _ = ReadBackup(file);
+            WriteBackupFiles(file, bytes);
             SaveState(file, "Prepared", null);
             return file;
         }
 
         private static Backup ReadBackup(string file) => ReadBackup(file, out _);
 
+        private static void WriteBackupFiles(string file, byte[] bytes)
+        {
+            if(bytes.Length > MaxSnapshotBytes) throw new InvalidDataException("注册表快照过大。");
+            FileOperations.CheckSafePath(file + ".sha256");
+            WriteNewFile(file, bytes);
+            if(!bytes.AsSpan().SequenceEqual(SnapshotFile.ReadBounded(file, MaxSnapshotBytes)))
+                throw new IOException("备份写入校验失败。");
+            WriteNewFile(file + ".sha256", System.Text.Encoding.ASCII.GetBytes(Convert.ToHexString(SHA256.HashData(bytes))));
+            _ = ReadBackup(file);
+        }
+
+        private static void WriteNewFile(string path, byte[] bytes)
+        {
+            FileOperations.CheckSafePath(path);
+            using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
+            stream.Write(bytes);
+            stream.Flush(true);
+        }
+
         private static Backup ReadBackup(string file, out string checksum)
         {
-            byte[] bytes = File.ReadAllBytes(file);
+            byte[] bytes = SnapshotFile.ReadBounded(file, MaxSnapshotBytes);
             checksum = Convert.ToHexString(SHA256.HashData(bytes));
-            if(!string.Equals(File.ReadAllText(file + ".sha256").Trim(), checksum, StringComparison.OrdinalIgnoreCase))
+            if(!string.Equals(SnapshotFile.ReadText(file + ".sha256", 256).Trim(), checksum, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("备份校验值不一致，未执行恢复。");
             Backup backup = JsonSerializer.Deserialize<Backup>(bytes);
             ValidateBackup(backup);
@@ -330,17 +340,31 @@ namespace ContextMenuX.Methods
         {
             string destination = file + ".state.json";
             string temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            FileOperations.CheckSafePath(destination);
+            FileOperations.CheckSafePath(temp);
+            bool ownsTemp = false;
             try
             {
                 using(var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
                 {
+                    ownsTemp = true;
+                    if(error?.Length > 16384) error = error.Substring(0, 16384);
                     byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new { State = state, Error = error, UpdatedUtc = DateTime.UtcNow });
                     stream.Write(bytes);
                     stream.Flush(true);
                 }
                 SnapshotFile.ReplaceState(temp, destination);
+                ownsTemp = false;
             }
-            finally { if(File.Exists(temp)) File.Delete(temp); }
+            finally
+            {
+                if(ownsTemp)
+                {
+                    try { FileOperations.CheckSafePath(temp); File.Delete(temp); }
+                    catch(Exception cleanup) when(cleanup is IOException or UnauthorizedAccessException)
+                    { System.Diagnostics.Trace.WriteLine(cleanup); }
+                }
+            }
         }
 
         private Tree Capture(string path)
@@ -348,22 +372,31 @@ namespace ContextMenuX.Methods
             using(var key = Open(path))
             {
                 if(key == null) throw new IOException("源注册表项不存在：" + path);
-                return CaptureKey(key);
+                int entries = 0;
+                long bytes = 0;
+                return CaptureKey(key, 0, ref entries, ref bytes);
             }
         }
 
-        private static Tree CaptureKey(RegistryKey key, int depth = 0)
+        private static Tree CaptureKey(RegistryKey key, int depth, ref int entries, ref long bytes)
         {
             if(depth > 128) throw new InvalidDataException("注册表树过深，未执行修改。");
+            if(++entries + (long)key.ValueCount + key.SubKeyCount > MaxTreeEntries)
+                throw new InvalidDataException("注册表树条目过多，未执行修改。");
             var tree = new Tree { SecurityDescriptor = key.GetAccessControl(AccessControlSections.Owner
                 | AccessControlSections.Group | AccessControlSections.Access).GetSecurityDescriptorSddlForm(
                     AccessControlSections.Owner | AccessControlSections.Group | AccessControlSections.Access) };
+            bytes += (long)(tree.SecurityDescriptor.Length + key.Name.Length) * 6;
+            CheckCaptureSize(bytes);
             foreach(string name in key.GetValueNames().OrderBy(n => n, StringComparer.Ordinal))
             {
+                if(++entries > MaxTreeEntries) throw new InvalidDataException("注册表树条目过多，未执行修改。");
                 RegistryValueKind kind = key.GetValueKind(name);
                 object data = key.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
                 if(data == null) throw new IOException("注册表值在读取期间消失。");
                 var value = new Value { Name = name, Kind = kind, Data = JsonSerializer.SerializeToElement(data, data.GetType()) };
+                bytes += name.Length * 6L + value.Data.GetRawText().Length;
+                CheckCaptureSize(bytes);
                 if(!SameValue(data, Decode(value))) throw new InvalidDataException("注册表值无法无损编码到快照，未执行修改。");
                 tree.Values.Add(value);
             }
@@ -371,9 +404,14 @@ namespace ContextMenuX.Methods
                 using(var child = key.OpenSubKey(name))
                 {
                     if(child == null) throw new IOException("注册表子项在读取期间消失。");
-                    tree.Children.Add(name, CaptureKey(child, depth + 1));
+                    tree.Children.Add(name, CaptureKey(child, depth + 1, ref entries, ref bytes));
                 }
             return tree;
+        }
+
+        private static void CheckCaptureSize(long bytes)
+        {
+            if(bytes > MaxSnapshotBytes) throw new InvalidDataException("注册表树数据过大，未执行修改。");
         }
 
         protected virtual void WriteTree(RegistryKey target, Tree tree)

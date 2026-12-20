@@ -19,13 +19,13 @@ namespace ContextMenuX.Methods
         {
             if(!before[0].Exists) throw new DirectoryNotFoundException(root);
             var desired = before.Select(f => CopyState(f, f.Path)).ToArray();
-            desired.First(f => f.Path.Equals(Normalize(root), StringComparison.OrdinalIgnoreCase)).Attributes = attributes | FileAttributes.Directory;
+            desired.First(f => f.Path.Equals(NormalizeDirectory(root), StringComparison.OrdinalIgnoreCase)).Attributes = attributes | FileAttributes.Directory;
             return desired;
         });
 
         public string MoveDirectory(string scope, string source, string destination) => ChangeDirectory("Directory.Move", scope, new[] { source, destination }, before =>
         {
-            source = Normalize(source); destination = Normalize(destination);
+            source = NormalizeDirectory(source); destination = NormalizeDirectory(destination);
             if(!before.First(f => f.Path == source).Exists) throw new DirectoryNotFoundException(source);
             if(before.First(f => f.Path == destination).Exists) throw new IOException("目录目标已存在，未覆盖。");
             return before.Where(f => Within(f.Path, source)).Select(f => CopyState(f, MapPath(f.Path, source, destination)))
@@ -34,7 +34,7 @@ namespace ContextMenuX.Methods
 
         public string ReplaceDirectory(string scope, string root, string template)
         {
-            root = Normalize(root); template = Normalize(template);
+            root = NormalizeDirectory(root); template = NormalizeDirectory(template);
             if(template == Path.GetPathRoot(template)) throw new InvalidOperationException("模板不能是驱动器根目录。");
             if(Within(root, template) || Within(template, root)) throw new InvalidOperationException("模板目录与目标不能相同或重叠。");
             FileState[] source = CaptureDirectory(new[] { template });
@@ -47,7 +47,7 @@ namespace ContextMenuX.Methods
             if(before[0].Exists) throw new IOException("组目录已存在，未覆盖。");
             DateTime now = DateTime.UtcNow;
             return new[] {
-                new FileState { Path = Normalize(root), Exists = true, IsDirectory = true, Attributes = FileAttributes.Directory | FileAttributes.ReadOnly, CreatedUtc = now, ModifiedUtc = now },
+                new FileState { Path = NormalizeDirectory(root), Exists = true, IsDirectory = true, Attributes = FileAttributes.Directory | FileAttributes.ReadOnly, CreatedUtc = now, ModifiedUtc = now },
                 new FileState { Path = Path.Combine(Normalize(root), "desktop.ini"), Exists = true, Data = new byte[] { 255, 254 }, Attributes = FileAttributes.Hidden | FileAttributes.System, CreatedUtc = now, ModifiedUtc = now }
             };
         });
@@ -56,7 +56,9 @@ namespace ContextMenuX.Methods
         {
             lock(Gate)
             {
-                scope = Normalize(scope); roots = roots.Select(Normalize).ToArray();
+                scope = NormalizeDirectory(scope);
+                // A validated restore compares against the paths as recorded by the older writer.
+                roots = expected == null ? roots.Select(NormalizeDirectory).ToArray() : roots;
                 ValidateDirectoryRoots(scope, roots);
                 if(roots.Any(root => Within(BackupDirectory, root) || Within(root, BackupDirectory))) throw new InvalidOperationException("目录目标与备份目录不能重叠。");
                 FileState[] before = CaptureDirectory(roots);
@@ -257,9 +259,16 @@ namespace ContextMenuX.Methods
             if(!states.Select(f => f.Path).SequenceEqual(Ordered(states).Select(f => f.Path))) throw new InvalidDataException("目录条目顺序无效。");
         }
 
-        static bool Within(string path, string root) => path.Equals(root, StringComparison.OrdinalIgnoreCase) || path.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase);
+        static string NormalizeDirectory(string path) => Path.TrimEndingDirectorySeparator(Normalize(path));
+        static bool Within(string path, string root)
+        {
+            path = Path.TrimEndingDirectorySeparator(path);
+            root = Path.TrimEndingDirectorySeparator(root);
+            string prefix = Path.EndsInDirectorySeparator(root) ? root : root + "\\";
+            return path.Equals(root, StringComparison.OrdinalIgnoreCase) || path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+        }
         static string MapPath(string path, string from, string to) => path.Equals(from, StringComparison.OrdinalIgnoreCase) ? to : Path.Combine(to, Path.GetRelativePath(from, path));
-        static FileState MissingDirectory(string root) => new FileState { Path = Normalize(root), IsDirectory = true };
+        static FileState MissingDirectory(string root) => new FileState { Path = NormalizeDirectory(root), IsDirectory = true };
         static FileState CopyState(FileState state, string path) => new FileState { Path = path, Exists = state.Exists, IsDirectory = state.IsDirectory, Data = state.Data, Attributes = state.Attributes, CreatedUtc = state.CreatedUtc, ModifiedUtc = state.ModifiedUtc };
         static FileState[] Ordered(IEnumerable<FileState> states) => states.OrderBy(f => f.Path, StringComparer.OrdinalIgnoreCase).ToArray();
 
