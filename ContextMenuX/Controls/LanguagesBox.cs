@@ -9,7 +9,6 @@ using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
-using System.Xml;
 
 namespace ContextMenuX.Controls
 {
@@ -220,9 +219,8 @@ namespace ContextMenuX.Controls
             {
                 bool useGithub = AppConfig.RequestUseGithub;
                 string apiUrl = useGithub ? AppConfig.GithubLangsApi : AppConfig.GiteeLangsApi;
-                XmlDocument doc = await UAWebClient.GetWebJsonToXmlAsync(apiUrl);
+                var sources = await UAWebClient.GetLanguageSourcesAsync(apiUrl);
                 if(IsDisposed) return;
-                var sources = UAWebClient.LanguageSources(doc);
                 string[] langs = sources.Keys.ToArray();
                 if(langs.Length == 0)
                 {
@@ -238,11 +236,12 @@ namespace ContextMenuX.Controls
                     else dlg.SelectedIndex = 0;
                     if(dlg.ShowDialog() == DialogResult.OK)
                     {
+                        if(!sources.TryGetValue(dlg.Selected ?? "", out var source)) return;
                         string fileName = $"{dlg.Selected}.ini";
                         string filePath = $@"{AppConfig.LangsDir}\{fileName}";
                         string dirUrl = useGithub ? AppConfig.GithubLangsRawDir : AppConfig.GiteeLangsRawDir;
-                        string fileUrl = $"{dirUrl}/{Uri.EscapeDataString(sources[dlg.Selected])}";
-                        bool flag = await UAWebClient.DownloadLanguageAsync(filePath, fileUrl);
+                        string fileUrl = $"{dirUrl}/{Uri.EscapeDataString(source.Name)}";
+                        bool flag = await UAWebClient.DownloadLanguageAsync(filePath, apiUrl, dirUrl, source);
                         if(IsDisposed) return;
                         if(!flag)
                         {

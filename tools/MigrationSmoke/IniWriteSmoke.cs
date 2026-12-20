@@ -1,7 +1,5 @@
 using System;
 using System.IO;
-using System.Collections.Generic;
-using System.Xml;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
@@ -103,44 +101,10 @@ internal static class IniWriteSmoke
                 && new IniWriter(bomPath).GetValue("General", "Value") == "新值",
                 "Saving from IniReader preserves the original big-endian Unicode BOM");
 
-            var catalogMethod = typeof(IniReader).Assembly.GetType("ContextMenuX.Controls.UAWebClient", true)!
-                .GetMethod("LanguageSources", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
-            Dictionary<string, string> Catalog(string entries)
-            {
-                var document = new XmlDocument();
-                document.LoadXml("<root>" + entries + "</root>");
-                return (Dictionary<string, string>)catalogMethod.Invoke(null, new object[] { document })!;
-            }
-            const string arabic = "<item><type>file</type><name>ar-DZ عربية</name></item>";
-            const string canonical = "<item><type>file</type><name>ar-DZ.ini</name></item>";
-            var sources = Catalog(arabic + "<item><type>file</type><name>en-US.ini</name></item>"
-                + "<item><type>file</type><name>en-US English</name></item><item><type>dir</type><name>fake.ini</name></item>"
-                + "<item><type>file</type><name>../fake.ini</name></item><item><type>file</type><name>ar-DZ عربية.exe</name></item>");
-            Check(sources.Count == 2 && sources["ar-DZ"] == "ar-DZ عربية" && sources["en-US"] == "en-US.ini",
-                "Only the exact legacy Arabic name is accepted alongside ordinary INI files");
-            foreach(string entries in new[] { arabic + canonical, canonical + arabic })
-            {
-                sources = Catalog(entries);
-                Check(sources.Count == 1 && sources["ar-DZ"] == "ar-DZ.ini", "Canonical Arabic source wins regardless of catalog order");
-            }
-
-            string languagePath = Path.Combine(directory, "language.ini");
-            File.WriteAllText(languagePath, "[General]\nLanguage=Previous");
-            var save = typeof(IniReader).Assembly.GetType("ContextMenuX.Controls.UAWebClient", true)!
-                .GetMethod("SaveLanguage", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
-            bool SaveBytes(byte[] bytes) => (bool)save.Invoke(null, new object[] { languagePath, bytes })!;
-            bool SaveLanguage(string contents) => SaveBytes(Encoding.UTF8.GetBytes(contents));
-            Check(!SaveLanguage("<html>Error</html>") && new IniWriter(languagePath).GetValue("General", "Language") == "Previous",
-                "Invalid language update leaves the installed translation intact");
-            Check(SaveLanguage("[General]\nLanguage=ar-DZ عربية") && new IniWriter(languagePath).GetValue("General", "Language") == "ar-DZ عربية",
-                "A valid language update replaces the destination");
-            byte[] unicode = Encoding.Unicode.GetPreamble().Concat(Encoding.Unicode.GetBytes("[General]\nLanguage=Русский")).ToArray();
-            Check(SaveBytes(unicode) && !SaveBytes(unicode[..^1]) && new IniWriter(languagePath).GetValue("General", "Language") == "Русский",
-                "BOM-prefixed UTF-16 is accepted and truncated content is rejected");
-            Console.WriteLine("Language update OK: invalid responses preserved original, UTF-8 and UTF-16 replacements verified.");
+            LanguageDownloadSmoke.Run(directory, Check);
 
             string broken = Path.Combine(directory, "truncated.ini");
-            var truncated = unicode[..^1];
+            byte[] truncated = File.ReadAllBytes(bomPath)[..^1];
             File.WriteAllBytes(broken, truncated);
             try
             {

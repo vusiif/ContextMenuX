@@ -1,9 +1,6 @@
 using System;
-using System.Globalization;
 using System.IO;
 using System.Net.Http;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -33,7 +30,7 @@ namespace ContextMenuX.Methods
 
             string url = rawDirectory.TrimEnd('/') + "/" + Uri.EscapeDataString(template.Name);
             byte[] content = await ReadBoundedAsync(client, url, template.Size, cancellationToken).ConfigureAwait(false);
-            if(content.Length != template.Size || (template.Sha != null && !MatchesBlob(content, template.Sha)))
+            if(content.Length != template.Size || !RepositoryBlob.Matches(content, template.Sha))
                 throw new IOException("在线模板与目录记录不一致，请重试。");
             return content;
         }
@@ -64,37 +61,13 @@ namespace ContextMenuX.Methods
                     !sizeValue.TryGetInt32(out int size) || size < 0 || size > MaxTemplateBytes)
                     throw new InvalidDataException("在线模板目录中的文件大小无效或超过上限。");
 
-                string sha = null;
-                if(entry.TryGetProperty("sha", out JsonElement shaValue))
-                {
-                    if(shaValue.ValueKind != JsonValueKind.String)
-                        throw new InvalidDataException("在线模板目录中的 Git 文件摘要格式无效。");
-                    sha = shaValue.GetString();
-                    if(sha.Length != 40 || !IsHex(sha))
-                        throw new InvalidDataException("在线模板目录中的 Git 文件摘要格式无效。");
-                }
+                if(!entry.TryGetProperty("sha", out JsonElement shaValue) || shaValue.ValueKind != JsonValueKind.String
+                    || !RepositoryBlob.IsValidId(shaValue.GetString()))
+                    throw new InvalidDataException("在线模板目录缺少有效的 Git 文件摘要。");
+                string sha = shaValue.GetString();
                 match = new Template(name, size, sha);
             }
             return match;
-        }
-
-        private static bool IsHex(string value)
-        {
-            foreach(char character in value)
-            {
-                if(!Uri.IsHexDigit(character)) return false;
-            }
-            return true;
-        }
-
-        private static bool MatchesBlob(byte[] content, string expected)
-        {
-            // Repository listing SHA values identify Git blobs, including the blob header.
-            byte[] prefix = Encoding.ASCII.GetBytes("blob " + content.Length.ToString(CultureInfo.InvariantCulture) + "\0");
-            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA1);
-            hash.AppendData(prefix);
-            hash.AppendData(content);
-            return string.Equals(Convert.ToHexString(hash.GetHashAndReset()), expected, StringComparison.OrdinalIgnoreCase);
         }
 
         private static async Task<byte[]> ReadBoundedAsync(HttpClient client, string url, int limit, CancellationToken cancellationToken)

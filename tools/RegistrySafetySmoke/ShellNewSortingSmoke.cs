@@ -174,6 +174,10 @@ internal static class ShellNewSortingSmoke
             "A provider outage is distinct from a successful catalog with no matching template");
         check(Capture(() => Download(_ => Listed("{}"))) is InvalidDataException,
             "An unexpected catalog does not silently produce an empty file");
+        check(Capture(() => Download(request => request.RequestUri!.AbsolutePath == "/list"
+            ? Listed("""[{"name":"New file.txt","type":"file","size":3}]""")
+            : throw new InvalidOperationException("Template download started without a blob ID"))) is InvalidDataException,
+            "Online templates require a catalog blob ID before download");
         check(Capture(() => Download(request => request.RequestUri!.AbsolutePath == "/list" ? Listed(listing)
             : new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(new byte[4]) })) is IOException,
             "Template download enforces the listed length before saving");
