@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
@@ -19,9 +20,9 @@ namespace ContextMenuX.Methods
             [In][MarshalAs(UnmanagedType.LPArray, ArraySubType = UnmanagedType.U1, SizeParamIndex = 1)] byte[] pbData, int cbData,
             [Out][MarshalAs(UnmanagedType.LPArray, ArraySubType = UnmanagedType.U1, SizeParamIndex = 3)] byte[] pbHash, int cbHash);
 
-        [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
-        private static extern uint SHCreateItemFromParsingName([MarshalAs(UnmanagedType.LPWStr)] string pszPath,
-        IBindCtx pbc, [MarshalAs(UnmanagedType.LPStruct)] Guid riid, out IShellItem ppv);
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        private static extern int SHCreateItemFromParsingName([MarshalAs(UnmanagedType.LPWStr)] string pszPath,
+            IBindCtx pbc, in Guid riid, [MarshalAs(UnmanagedType.Interface)] out IShellItem2 ppv);
 
         [DllImport("propsys.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern int PSGetPropertyKeyFromName([In][MarshalAs(UnmanagedType.LPWStr)] string pszCanonicalName, out PropertyKey propkey);
@@ -101,7 +102,7 @@ namespace ContextMenuX.Methods
             int GetInt32(IntPtr key);
 
             [return: MarshalAs(UnmanagedType.LPWStr)]
-            string GetString(PropertyKey key);
+            string GetString(in PropertyKey key);
 
             uint GetUInt32(IntPtr key);
 
@@ -142,7 +143,16 @@ namespace ContextMenuX.Methods
             [FieldOffset(8)] public IntPtr punkVal;
             [FieldOffset(8)] public IntPtr ca;
             [FieldOffset(8)] public ComTypes.FILETIME filetime;
+            // PROPVARIANT includes counted arrays in its native union, even when using VT_UI4.
+            [FieldOffset(8)] private NativeCountedArray countedArray;
 
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct NativeCountedArray
+        {
+            public uint Count;
+            public IntPtr Items;
         }
 
         [Flags]
@@ -162,23 +172,20 @@ namespace ContextMenuX.Methods
 
         public static void HashLnk(string lnkPath)
         {
-            SHCreateItemFromParsingName(lnkPath, null, typeof(IShellItem2).GUID, out IShellItem item);
+            RequireSuccess(SHCreateItemFromParsingName(lnkPath, null, typeof(IShellItem2).GUID,
+                out IShellItem2 item), "SHCreateItemFromParsingName");
             try
             {
-                IShellItem2 item2 = (IShellItem2)item;
-                PSGetPropertyKeyFromName("System.Link.TargetParsingPath", out PropertyKey pk);
-                //shellPKey = PKEY_Link_TargetParsingPath
-                //formatID = B9B4B3FC-2B51-4A42-B5D8-324146AFCF25, propID = 2
-                string targetPath;
-                try { targetPath = item2.GetString(pk); }
-                catch { targetPath = null; }
+                if(item == null) throw new IOException("无法读取快捷方式的 Shell 属性。");
+                PropertyKey targetKey = GetPropertyKey("System.Link.TargetParsingPath");
+                string targetPath = item.GetString(targetKey);
+                if(string.IsNullOrWhiteSpace(targetPath)) throw new IOException("快捷方式缺少有效目标。");
 
-                PSGetPropertyKeyFromName("System.Link.Arguments", out pk);
-                //shellPKey = PKEY_Link_Arguments
-                //formatID = 436F2667-14E2-4FEB-B30A-146C53B5B674, propID = 100
+                PropertyKey argumentsKey = GetPropertyKey("System.Link.Arguments");
+                const int propertyNotFound = unchecked((int)0x80070490);
                 string arguments;
-                try { arguments = item2.GetString(pk); }
-                catch { arguments = null; }
+                try { arguments = item.GetString(argumentsKey); }
+                catch(COMException error) when(error.HResult == propertyNotFound) { arguments = string.Empty; }
 
                 string blob = GetGeneralizePath(targetPath) + arguments;
                 blob += "do not prehash links.  this should only be done by the user.";//特殊但必须存在的字符串
@@ -186,23 +193,33 @@ namespace ContextMenuX.Methods
                 byte[] inBytes = Encoding.Unicode.GetBytes(blob);
                 int byteCount = inBytes.Length;
                 byte[] outBytes = new byte[byteCount];
-                HashData(inBytes, byteCount, outBytes, byteCount);
+                RequireSuccess(HashData(inBytes, byteCount, outBytes, byteCount), "HashData");
                 uint hash = BitConverter.ToUInt32(outBytes, 0);
 
+                PropertyKey hashKey = GetPropertyKey("System.Winx.Hash");
                 Guid guid = typeof(IPropertyStore).GUID;
-                IPropertyStore store = item2.GetPropertyStore(GPS.READWRITE, ref guid);
+                IPropertyStore store = item.GetPropertyStore(GPS.READWRITE, ref guid)
+                    ?? throw new IOException("无法打开快捷方式属性以保存 WinX 数据。");
                 try
                 {
-                    PSGetPropertyKeyFromName("System.Winx.Hash", out pk);
-                    //shellPKey = PKEY_WINX_HASH
-                    //formatID = FB8D2D7B-90D1-4E34-BF60-6EAC09922BBF, propID = 2
                     PropVariant pv = new PropVariant { VarType = VarEnum.VT_UI4, ulVal = hash };
-                    store.SetValue(ref pk, ref pv);
+                    store.SetValue(ref hashKey, ref pv);
                     store.Commit();
                 }
-                finally { if(store != null) Marshal.ReleaseComObject(store); }
+                finally { Marshal.ReleaseComObject(store); }
             }
             finally { if(item != null) Marshal.ReleaseComObject(item); }
+        }
+
+        private static PropertyKey GetPropertyKey(string name)
+        {
+            RequireSuccess(PSGetPropertyKeyFromName(name, out PropertyKey key), name);
+            return key;
+        }
+
+        private static void RequireSuccess(int result, string operation)
+        {
+            if(result != 0) throw new COMException($"{operation} 未返回有效结果（0x{result:X8}）。", result);
         }
 
         private static readonly Dictionary<string, string> GeneralizePathDic = new Dictionary<string, string>

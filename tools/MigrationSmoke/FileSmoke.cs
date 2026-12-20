@@ -195,6 +195,22 @@ internal static class FileSmoke
             string link = Path.Combine(fixture, "test.lnk");
             string target = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "notepad.exe");
             using(var shortcut = new ShellLink(link)) { shortcut.TargetPath = target; shortcut.Arguments = "/a /b"; shortcut.Save(); }
+            string noArgumentsLink = Path.Combine(fixture, "no-arguments.lnk");
+            using(var shortcut = new ShellLink(noArgumentsLink)) { shortcut.TargetPath = target; shortcut.Save(); }
+            string nativeTarget;
+            using(var shortcut = new ShellLink(noArgumentsLink)) nativeTarget = shortcut.TargetPath;
+            MethodInfo updateWinX = generalize.DeclaringType!.GetMethod("HashLnk")!;
+            updateWinX.Invoke(null, new object[] { noArgumentsLink });
+            using(var shortcut = new ShellLink(noArgumentsLink))
+                Check(!string.IsNullOrWhiteSpace(nativeTarget) && shortcut.TargetPath == nativeTarget && string.IsNullOrEmpty(shortcut.Arguments),
+                    "Native WinX property write works for a shortcut without arguments");
+            string invalidLink = Path.Combine(fixture, "invalid.lnk");
+            byte[] invalidLinkBytes = Encoding.UTF8.GetBytes("Not a shortcut fixture");
+            File.WriteAllBytes(invalidLink, invalidLinkBytes);
+            var rejectedLink = Reject<TargetInvocationException>(() => updateWinX.Invoke(null, new object[] { invalidLink }));
+            Check(rejectedLink.InnerException is System.Runtime.InteropServices.COMException or IOException
+                && File.ReadAllBytes(invalidLink).SequenceEqual(invalidLinkBytes),
+                "Invalid shortcuts fail before native WinX property commit");
             byte[] beforeLink = File.ReadAllBytes(link);
             string linkEdit = ops.Execute("Test.Shortcut", new[] { link }, () =>
             { using var shortcut = new ShellLink(link); shortcut.Arguments = "\"中文 参数\""; shortcut.WorkingDirectory = fixture; shortcut.Save(); });
