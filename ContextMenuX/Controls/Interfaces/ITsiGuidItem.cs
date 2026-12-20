@@ -87,6 +87,8 @@ namespace ContextMenuX.Controls.Interfaces
                     }
                     return;
                 }
+                IniWriter.ValidateEntry(section, "Text", dlg.ItemText);
+                IniWriter.ValidateEntry(section, "Icon", dlg.ItemIconLocation);
                 writer.SetValue(section, "Text", dlg.ItemText);
                 writer.SetValue(section, "Icon", dlg.ItemIconLocation);
                 GuidInfo.RemoveDic(Item.Guid);

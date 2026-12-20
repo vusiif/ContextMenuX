@@ -245,6 +245,15 @@ internal static class FileSmoke
                 winx.GetProperty("FilePath")!.SetValue(first, firstLink);
                 winx.GetProperty("FilePath")!.SetValue(second, secondLink);
                 byte[] winxBefore = File.ReadAllBytes(firstLink);
+                string winxIni = Path.Combine(groupPath, "desktop.ini");
+                byte[] previousIni = File.ReadAllBytes(winxIni);
+                var previousAttributes = File.GetAttributes(firstLink);
+                int previousReceipts = Directory.GetFiles(uiBackups, "*.files.json").Length;
+                var invalidName = Reject<TargetInvocationException>(() => winx.GetProperty("ItemText")!.SetValue(first, "First\nSecond"));
+                Check(invalidName.InnerException is ArgumentException && File.ReadAllBytes(firstLink).SequenceEqual(winxBefore)
+                    && File.ReadAllBytes(winxIni).SequenceEqual(previousIni) && File.GetAttributes(firstLink) == previousAttributes
+                    && Directory.GetFiles(uiBackups, "*.files.json").Length == previousReceipts,
+                    "Invalid WinX names leave shortcut bytes, attributes and history untouched");
                 winx.GetProperty("ItemText")!.SetValue(first, "WinX renamed 中文");
                 using(var reloaded = new ShellLink(firstLink)) Check(reloaded.Description == "WinX renamed 中文", "actual WinX name saves shortcut and hash");
                 new FileOperations(uiBackups).Restore(FindBackup("WinX.Name", firstLink));

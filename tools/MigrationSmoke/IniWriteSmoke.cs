@@ -44,6 +44,32 @@ internal static class IniWriteSmoke
             var writer = new IniWriter(path);
             byte[] before = File.ReadAllBytes(path);
 
+            bool Refuses(Action action)
+            {
+                try { action(); }
+                catch(ArgumentException) { return true; }
+                return false;
+            }
+            Check(Refuses(() => writer.SetValue("New\rLine", "Name", "Value"))
+                && Refuses(() => writer.SetValue("General", "Missing\nKey", "Value"))
+                && Refuses(() => writer.SetValue("General", "Name", "First\nSecond"))
+                && Refuses(() => writer.SetValue("General", "Name", "Zero\0"))
+                && File.ReadAllBytes(path).SequenceEqual(before) && File.GetAttributes(path) == attributes,
+                "INI validation precedes writes to existing or new entries");
+            var desktopType = typeof(IniWriter).Assembly.GetType("ContextMenuX.Methods.DesktopIni", true)!;
+            var setName = desktopType.GetMethod("SetLocalizedFileNames")!;
+            setName.Invoke(null, new object?[] { null, "Missing path" });
+            setName.Invoke(null, new object?[] { "  ", "Missing path" });
+            byte[] desktopBefore = File.ReadAllBytes(desktop);
+            desktopType.GetMethod("DeleteLocalizedFileNames")!.Invoke(null, new object[] { Path.Combine(directory, "a=b.lnk") });
+            Check(File.ReadAllBytes(desktop).SequenceEqual(desktopBefore),
+                "Removing a file with an unrepresentable INI key leaves unrelated names intact");
+            string escapedPath = Path.Combine(directory, "escaped.ini");
+            var escaped = new IniWriter(escapedPath);
+            escaped.SetValue("General", "Name", @"First\nSecond");
+            Check(escaped.GetValue("General", "Name") == @"First\nSecond",
+                "Empty desktop.ini inputs are safe and literal line escape sequences round-trip");
+
             writer.SetValue("general", "name", "Before");
             writer.DeleteKey("General", "Missing");
             Check(File.ReadAllBytes(path).SequenceEqual(before) && File.GetLastWriteTimeUtc(path) == timestamp,

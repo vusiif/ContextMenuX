@@ -18,6 +18,7 @@ namespace ContextMenuX.Methods
         public void SetValue(string section, string key, string value)
         {
             if(section == null) return;
+            ValidateEntry(section, key, value);
             string path = Path.GetFullPath(FilePath);
             lock(IniFileStorage.WriteGate)
             {
@@ -56,6 +57,19 @@ namespace ContextMenuX.Methods
                 else file.Save(lines);
             }
         }
+
+        internal static void ValidateEntry(string section, string key, string value)
+        {
+            if(string.IsNullOrWhiteSpace(section) || section.AsSpan().IndexOfAny(']', '\r', '\n') >= 0 || section.Contains('\0'))
+                throw new ArgumentException("INI 节名无效。", nameof(section));
+            if(key != null && !IsValidKey(key))
+                throw new ArgumentException("INI 键名无效。", nameof(key));
+            if(value != null && value.AsSpan().IndexOfAny('\r', '\n', '\0') >= 0)
+                throw new ArgumentException("INI 值不能包含换行或空字符。", nameof(value));
+        }
+
+        internal static bool IsValidKey(string key) => !string.IsNullOrWhiteSpace(key) && key.Trim() == key
+            && key[0] is not ('[' or ';' or '#') && key.AsSpan().IndexOfAny('=', '\r', '\n') < 0 && !key.Contains('\0');
 
         public void DeleteKey(string section, string key) => SetValue(section, key, null);
 

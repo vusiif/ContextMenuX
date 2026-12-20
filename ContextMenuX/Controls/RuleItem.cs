@@ -526,8 +526,8 @@ namespace ContextMenuX.Controls
                     dlg.Title = AppString.Menu.ChangeText;
                     dlg.Text = ItemValue;
                     if(dlg.ShowDialog() != DialogResult.OK) return;
-                    ItemValue = dlg.Text;
-                    LblValue.Text = dlg.Text;
+                    try { ItemValue = dlg.Text; LblValue.Text = ItemValue; }
+                    catch(Exception error) { AppMessageBox.Show("INI 设置保存未完成。\r\n" + error.Message); }
                 }
             };
         }

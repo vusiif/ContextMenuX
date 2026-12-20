@@ -18,17 +18,22 @@ namespace ContextMenuX.Methods
         {
             string iniPath = GetDesktopIniPath(filePath);
             if(iniPath == null) return;
-            IniWriter writer = new IniWriter(iniPath);
             string fileName = Path.GetFileName(filePath);
-            writer.DeleteKey(LocalizedFileNames, fileName);
+            // Names that cannot be represented as INI keys have no entry to remove.
+            if(IniWriter.IsValidKey(fileName)) new IniWriter(iniPath).DeleteKey(LocalizedFileNames, fileName);
         }
 
         public static void SetLocalizedFileNames(string filePath, string name)
         {
-            IniWriter writer = new IniWriter(GetDesktopIniPath(filePath));
+            string iniPath = GetDesktopIniPath(filePath);
+            if(iniPath == null) return;
+            IniWriter writer = new IniWriter(iniPath);
             string fileName = Path.GetFileName(filePath);
             writer.SetValue(LocalizedFileNames, fileName, name);
         }
+
+        internal static void ValidateLocalizedFileName(string filePath, string name) =>
+            IniWriter.ValidateEntry(LocalizedFileNames, Path.GetFileName(filePath), name);
 
         public static string GetLocalizedFileNames(string filePath, bool translate = false)
         {

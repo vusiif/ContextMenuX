@@ -278,20 +278,20 @@ namespace ContextMenuX.Controls
 
         private void ChangeEngineUrl()
         {
-            if(cmbEngine.SelectedIndex < cmbEngine.Items.Count - 1)
+            try
             {
-                AppConfig.EngineUrl = AppConfig.EngineUrlsDic[cmbEngine.Text];
-            }
-            else
-            {
-                using(InputDialog dlg = new InputDialog())
+                if(cmbEngine.SelectedIndex < cmbEngine.Items.Count - 1)
                 {
-                    dlg.Text = AppConfig.EngineUrl;
-                    dlg.Title = AppString.Other.SetCustomEngine;
+                    AppConfig.EngineUrl = AppConfig.EngineUrlsDic[cmbEngine.Text];
+                }
+                else
+                {
+                    using var dlg = new InputDialog { Text = AppConfig.EngineUrl, Title = AppString.Other.SetCustomEngine };
                     if(dlg.ShowDialog() == DialogResult.OK) AppConfig.EngineUrl = dlg.Text;
-                    cmbEngine.SelectedIndex = GetEngineSelectIndex();
                 }
             }
+            catch(Exception error) { AppMessageBox.Show("搜索引擎设置保存未完成。\r\n" + error.Message); }
+            cmbEngine.SelectedIndex = GetEngineSelectIndex();
         }
 
         private void ChangeUpdateFrequency()

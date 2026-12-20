@@ -76,6 +76,7 @@ namespace ContextMenuX.Controls
                         lnkPath = ObjectPath.GetNewPathWithIndex(lnkPath, ObjectPath.PathType.File);
                         try
                         {
+                            DesktopIni.ValidateLocalizedFileName(lnkPath, itemText);
                             GuardedFiles.Run("WinX.Create", new[] { lnkPath, DesktopIni.GetDesktopIniPath(lnkPath) }, () =>
                             {
                                 using(ShellLink shellLink = new ShellLink(lnkPath))

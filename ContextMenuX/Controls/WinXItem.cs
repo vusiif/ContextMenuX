@@ -43,6 +43,7 @@ namespace ContextMenuX.Controls
             }
             set
             {
+                DesktopIni.ValidateLocalizedFileName(FilePath, value);
                 GuardedFiles.Run("WinX.Name", new[] { FilePath, DesktopIni.GetDesktopIniPath(FilePath) }, () =>
                 {
                     using(var edited = new ShellLink(FilePath))
@@ -172,6 +173,7 @@ namespace ContextMenuX.Controls
                 string lnkPath = $@"{dirPath}\{num} - {partName}";
                 lnkPath = ObjectPath.GetNewPathWithIndex(lnkPath, ObjectPath.PathType.File);
                 string text = DesktopIni.GetLocalizedFileNames(FilePath);
+                if(text != string.Empty) DesktopIni.ValidateLocalizedFileName(lnkPath, text);
                 GuardedFiles.Run("WinX.ChangeGroup", new[] { FilePath, lnkPath, DesktopIni.GetDesktopIniPath(FilePath), DesktopIni.GetDesktopIniPath(lnkPath) }, () =>
                 {
                     DesktopIni.DeleteLocalizedFileNames(FilePath);
@@ -218,6 +220,8 @@ namespace ContextMenuX.Controls
             string path2 = $@"{dirPath}\{fileName2}";
             path1 = ObjectPath.GetNewPathWithIndex(path1, ObjectPath.PathType.File);
             path2 = ObjectPath.GetNewPathWithIndex(path2, ObjectPath.PathType.File);
+            if(name1 != string.Empty) DesktopIni.ValidateLocalizedFileName(path1, name1);
+            if(name2 != string.Empty) DesktopIni.ValidateLocalizedFileName(path2, name2);
             GuardedFiles.Run("WinX.Reorder", new[] { FilePath, item.FilePath, path1, path2, DesktopIni.GetDesktopIniPath(FilePath) }, () =>
             {
                 DesktopIni.DeleteLocalizedFileNames(this.FilePath);
