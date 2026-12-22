@@ -29,13 +29,14 @@ namespace ContextMenuX.Controls
 
         public static string GetCommand(string fileName, string arguments, string verb, int windowStyle, string directory = null)
         {
-            foreach(string text in new[] { fileName, arguments, verb, directory })
-                if(text != null && text.IndexOfAny(new[] { '\r', '\n', '\0' }) >= 0)
-                    throw new ArgumentException("ShellExecute 参数不能包含换行或空字符。");
+            fileName = CommandTemplate.RequireTarget(fileName, arguments);
+            if(CommandTemplate.ContainsLineBreakOrNull(verb) || CommandTemplate.ContainsLineBreakOrNull(directory))
+                throw new InvalidDataException("ShellExecute 操作和工作目录不能包含换行或空字符。");
+            if(windowStyle < 0 || windowStyle > 10) throw new InvalidDataException("ShellExecute 窗口样式必须在 0 到 10 之间。");
             // Keep variable paths for the launcher. An omitted directory stays unspecified.
-            if(fileName?.Contains('%') == false && ObjectPath.GetFullFilePath(fileName, out string filePath))
+            if(!fileName.Contains('%') && ObjectPath.GetFullFilePath(fileName, out string filePath))
                 fileName = filePath;
-            var command = new ShellCommand(fileName ?? "", arguments ?? "", verb ?? "", windowStyle, directory ?? "");
+            var command = new ShellCommand(fileName, arguments ?? "", verb ?? "", windowStyle, directory ?? "");
             return CommandTemplate.Compose(Path.Combine(Application.StartupPath, ShellCommand.LauncherFileName), command.Encode());
         }
 

@@ -7,6 +7,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using System.Xml;
 
@@ -86,64 +87,22 @@ namespace ContextMenuX.Controls
         };
 
         private enum DropEffect { Default = 0, Copy = 1, Move = 2, CreateLink = 4 }
+        private static readonly DropEffect[] DropEffects = { DropEffect.Default, DropEffect.Copy, DropEffect.Move, DropEffect.CreateLink };
 
-        private static DropEffect DefaultDropEffect
+        private static string GetDropEffectName(IEnumerable<object> values)
         {
-            get
+            int? selectedIndex = null;
+            foreach(object value in values)
             {
-                foreach(string path in DropEffectPaths)
-                {
-                    object value = Registry.GetValue(path, "DefaultDropEffect", null);
-                    if(value != null)
-                    {
-                        switch(value)
-                        {
-                            case 1:
-                                return DropEffect.Copy;
-                            case 2:
-                                return DropEffect.Move;
-                            case 4:
-                                return DropEffect.CreateLink;
-                        }
-                    }
-                }
-                return DropEffect.Default;
+                int index = value == null ? 0 : value is int effect ? Array.IndexOf(DropEffects, (DropEffect)effect) : -1;
+                if(index < 0 || (selectedIndex.HasValue && selectedIndex != index)) return null;
+                selectedIndex = index;
             }
-            set
-            {
-                object data;
-                switch(value)
-                {
-                    case DropEffect.Copy:
-                        data = 1; break;
-                    case DropEffect.Move:
-                        data = 2; break;
-                    case DropEffect.CreateLink:
-                        data = 4; break;
-                    default:
-                        data = 0; break;
-                }
-                foreach(string path in DropEffectPaths)
-                {
-                    RegistryEx.SetValue(path, "DefaultDropEffect", data, RegistryValueKind.DWord);
-                }
-            }
+            return DropEffectNames[selectedIndex ?? 0];
         }
 
-        private static string GetDropEffectName()
-        {
-            switch(DefaultDropEffect)
-            {
-                case DropEffect.Copy:
-                    return DropEffectNames[1];
-                case DropEffect.Move:
-                    return DropEffectNames[2];
-                case DropEffect.CreateLink:
-                    return DropEffectNames[3];
-                default:
-                    return DropEffectNames[0];
-            }
-        }
+        private static string GetDropEffectName() =>
+            GetDropEffectName(DropEffectPaths.Select(path => Registry.GetValue(path, "DefaultDropEffect", null)));
 
         private static string CurrentExtension = null;
         private static string CurrentDirectoryType = null;
@@ -151,16 +110,9 @@ namespace ContextMenuX.Controls
         public static string CurrentCustomRegPath = null;
         public static string CurrentFileObjectPath = null;
 
-        private static string CurrentExtensionPerceivedType
-        {
-            get => GetPerceivedType(CurrentExtension);
-            set
-            {
-                string path = $@"{RegistryEx.CLASSES_ROOT}\{CurrentExtension}";
-                if(value == null) RegistryEx.DeleteValue(path, "PerceivedType");
-                else RegistryEx.SetValue(path, "PerceivedType", value, RegistryValueKind.String);
-            }
-        }
+        private static string GetExtensionPath(string extension) =>
+            extension is { Length: > 1 } && extension[0] == '.' && extension.IndexOfAny(new[] { '\\', '/', '\0' }) < 0
+                ? $@"{RegistryEx.CLASSES_ROOT}\{extension}" : null;
 
         private static string GetShellPath(string scenePath) => $@"{scenePath}\shell";
         private static string GetShellExPath(string scenePath) => $@"{scenePath}\ShellEx";
@@ -171,7 +123,8 @@ namespace ContextMenuX.Controls
             string mode = GetOpenMode(extension);
             return string.IsNullOrWhiteSpace(mode) ? null : $@"{RegistryEx.CLASSES_ROOT}\{mode}";
         }
-        private static string GetPerceivedType(string extension) => Registry.GetValue($@"{RegistryEx.CLASSES_ROOT}\{extension}", "PerceivedType", null)?.ToString();
+        private static string GetPerceivedType(string extension) => GetExtensionPath(extension) is string path
+            ? RegistryEx.ReadRawText(path, "PerceivedType") : null;
 
         public Scenes Scene { get; set; }
 
@@ -400,8 +353,12 @@ namespace ContextMenuX.Controls
                         isShell = dlg.SelectedIndex == 0;
                     }
                 }
-                if(isShell) this.AddNewShellItem(scenePath);
-                else this.AddNewShellExItem(scenePath);
+                try
+                {
+                    if(isShell) this.AddNewShellItem(scenePath);
+                    else this.AddNewShellExItem(scenePath);
+                }
+                catch(Exception error) { AppMessageBox.Show("添加未完成，请刷新核对。\r\n" + error.Message); }
             };
 
             btnAddExisting.MouseDown += (sender, e) =>
@@ -465,9 +422,16 @@ namespace ContextMenuX.Controls
             bool isDragDrop = Scene == Scenes.DragDrop;
             using(InputDialog dlg1 = new InputDialog { Title = AppString.Dialog.InputGuid })
             {
-                if(GuidEx.TryParse(Clipboard.GetText(), out Guid guid)) dlg1.Text = guid.ToString();
+                try
+                {
+                    if(GuidEx.TryParse(Clipboard.GetText(), out Guid copiedGuid)) dlg1.Text = copiedGuid.ToString();
+                }
+                catch(ExternalException)
+                {
+                    AppMessageBox.Show("无法读取剪贴板，请手动输入 GUID。");
+                }
                 if(dlg1.ShowDialog() != DialogResult.OK) return;
-                if(GuidEx.TryParse(dlg1.Text, out guid))
+                if(GuidEx.TryParse(dlg1.Text, out Guid guid))
                 {
                     if(isDragDrop)
                     {
@@ -499,7 +463,9 @@ namespace ContextMenuX.Controls
                     {
                         string part = isDragDrop ? ShellExItem.DdhParts[0] : ShellExItem.CmhParts[0];
                         string regPath = $@"{shellExPath}\{part}\{guid:B}";
-                        RegistryEx.SetValue(regPath, "", guid.ToString("B"));
+                        var edit = RegistryEx.BeginValueEdit(regPath, "", false);
+                        if(edit.KeyExisted) throw new IOException("此扩展项已存在，请刷新核对。");
+                        RegistryEx.SaveEdits(edit.TextChange(regPath, guid.ToString("B")));
                         ShellExItem item = new ShellExItem(guid, regPath);
                         for(int i = 0; i < this.Controls.Count; i++)
                         {
@@ -686,13 +652,13 @@ namespace ContextMenuX.Controls
                         else text = AppString.Other.CurrentFilePath + "\n" + this.SelectedPath;
                         break;
                     case Scenes.DragDrop:
-                        this.SelectedPath = GetDropEffectName();
+                        this.SelectedPath = GetDropEffectName() ?? "各位置设置不一致或包含自定义值";
                         tip = AppString.Dialog.SelectDropEffect;
                         text = AppString.Other.SetDefaultDropEffect + " " + this.SelectedPath;
                         break;
                     case Scenes.CustomExtensionPerceivedType:
                         tip = AppString.Dialog.SelectPerceivedType;
-                        text = AppString.Other.SetPerceivedType.Replace("%s", CurrentExtension) + " " + GetPerceivedTypeName(CurrentExtensionPerceivedType);
+                        text = AppString.Other.SetPerceivedType.Replace("%s", CurrentExtension) + " " + GetPerceivedTypeName(GetPerceivedType(CurrentExtension));
                         break;
                 }
                 ToolTipBox.SetToolTip(BtnSelect, tip);
@@ -712,17 +678,39 @@ namespace ContextMenuX.Controls
 
             private void ShowSelectDialog()
             {
-                SelectDialog dlg = null;
+                try { SelectSetting(); }
+                catch(Exception error)
+                {
+                    if(Scene is Scenes.DragDrop or Scenes.CustomExtensionPerceivedType)
+                    {
+                        try { SetTextAndTip(); }
+                        catch(Exception readError)
+                        {
+                            this.Text = "无法读取当前设置，请刷新核对。";
+                            AppMessageBox.Show("操作未完成。\r\n" + error.Message + "\r\n" + readError.Message);
+                            return;
+                        }
+                    }
+                    AppMessageBox.Show("操作未完成。\r\n" + error.Message);
+                }
+            }
+
+            private void SelectSetting()
+            {
+                SelectDialog dialog = null;
+                string extensionPath = null;
+                RegistryTreeOperations.ValueEdit perceivedType = null;
+                RegistryTreeOperations.ValueEdit[] dropEffects = null;
                 switch(Scene)
                 {
                     case Scenes.CustomExtension:
-                        dlg = new FileExtensionDialog
+                        dialog = new FileExtensionDialog
                         {
-                            Selected = CurrentExtension?.Substring(1)
+                            Selected = CurrentExtension is { Length: > 1 } ? CurrentExtension.Substring(1) : null
                         };
                         break;
                     case Scenes.PerceivedType:
-                        dlg = new SelectDialog
+                        dialog = new SelectDialog
                         {
                             Items = PerceivedTypeNames,
                             Title = AppString.Dialog.SelectPerceivedType,
@@ -730,7 +718,7 @@ namespace ContextMenuX.Controls
                         };
                         break;
                     case Scenes.DirectoryType:
-                        dlg = new SelectDialog
+                        dialog = new SelectDialog
                         {
                             Items = DirectoryTypeNames,
                             Title = AppString.Dialog.SelectDirectoryType,
@@ -738,23 +726,28 @@ namespace ContextMenuX.Controls
                         };
                         break;
                     case Scenes.CustomExtensionPerceivedType:
-                        dlg = new SelectDialog
+                        extensionPath = GetExtensionPath(CurrentExtension)
+                            ?? throw new IOException("请先选择有效的文件扩展名。");
+                        perceivedType = RegistryEx.BeginValueEdit(extensionPath, "PerceivedType", false);
+                        dialog = new SelectDialog
                         {
                             Items = PerceivedTypeNames,
                             Title = AppString.Dialog.SelectPerceivedType,
-                            Selected = GetPerceivedTypeName(CurrentExtensionPerceivedType)
+                            Selected = GetPerceivedTypeName(perceivedType.Text)
                         };
                         break;
                     case Scenes.DragDrop:
-                        dlg = new SelectDialog
+                        dropEffects = DropEffectPaths.Select(path => RegistryEx.BeginValueEdit(path, "DefaultDropEffect")).ToArray();
+                        dialog = new SelectDialog
                         {
                             Items = DropEffectNames,
                             Title = AppString.Dialog.SelectDropEffect,
-                            Selected = GetDropEffectName()
+                            SelectedIndex = -1,
+                            Selected = GetDropEffectName(dropEffects.Select(edit => edit.Data))
                         };
                         break;
                     case Scenes.MenuAnalysis:
-                        dlg = new SelectDialog
+                        dialog = new SelectDialog
                         {
                             Items = new[] { AppString.SideBar.File, AppString.SideBar.Directory },
                             Title = AppString.Dialog.SelectObjectType,
@@ -789,17 +782,9 @@ namespace ContextMenuX.Controls
                         }
                         break;
                 }
-                switch(Scene)
-                {
-                    case Scenes.CustomExtension:
-                    case Scenes.PerceivedType:
-                    case Scenes.DirectoryType:
-                    case Scenes.MenuAnalysis:
-                    case Scenes.DragDrop:
-                    case Scenes.CustomExtensionPerceivedType:
-                        if(dlg.ShowDialog() != DialogResult.OK) return;
-                        break;
-                }
+                using SelectDialog dlg = dialog;
+                if(dlg == null || dlg.ShowDialog() != DialogResult.OK) return;
+                if(!dlg.CanEdit && (dlg.SelectedIndex < 0 || dlg.SelectedIndex >= dlg.Items.Length)) return;
                 switch(Scene)
                 {
                     case Scenes.CustomExtension:
@@ -815,19 +800,15 @@ namespace ContextMenuX.Controls
                         this.RefreshList();
                         break;
                     case Scenes.CustomExtensionPerceivedType:
-                        string selected = PerceivedTypes[dlg.SelectedIndex];
-                        CurrentExtensionPerceivedType = selected;
-                        this.Text = AppString.Other.SetPerceivedType.Replace("%s", CurrentExtension) + " " + GetPerceivedTypeName(selected);
+                        if(!string.Equals(extensionPath, GetExtensionPath(CurrentExtension), StringComparison.OrdinalIgnoreCase))
+                            throw new IOException("文件扩展名已变化，请刷新后重试。");
+                        RegistryEx.SaveEdits(perceivedType.TextChange(extensionPath, PerceivedTypes[dlg.SelectedIndex]));
+                        SetTextAndTip();
                         break;
                     case Scenes.DragDrop:
-                        switch(dlg.SelectedIndex)
-                        {
-                            case 0: DefaultDropEffect = DropEffect.Default; break;
-                            case 1: DefaultDropEffect = DropEffect.Copy; break;
-                            case 2: DefaultDropEffect = DropEffect.Move; break;
-                            case 3: DefaultDropEffect = DropEffect.CreateLink; break;
-                        }
-                        this.Text = AppString.Other.SetDefaultDropEffect + " " + GetDropEffectName();
+                        int effect = (int)DropEffects[dlg.SelectedIndex];
+                        RegistryEx.SaveEdits(dropEffects.Select(edit => edit.Change(effect, RegistryValueKind.DWord)).ToArray());
+                        SetTextAndTip();
                         break;
                     case Scenes.MenuAnalysis:
                         if(dlg.SelectedIndex == 0)

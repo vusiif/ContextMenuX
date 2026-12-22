@@ -84,9 +84,12 @@ namespace ContextMenuX.Controls
                 MinimumSize = Size;
                 btnPreview.Click += (sender, e) =>
                 {
+                    string command;
+                    try { command = chkSE.Checked ? BuildCommand() : ItemCommand; }
+                    catch(InvalidDataException exception) { AppMessageBox.Show(exception.Message); return; }
                     using(var editor = new CommandEditorDialog(ScenePath))
                     {
-                        editor.Command = chkSE.Checked ? ShellExecuteDialog.GetCommand(ItemFilePath, Arguments, chkSE.Verb, chkSE.WindowStyle) : ItemCommand;
+                        editor.Command = command;
                         editor.ReadOnlyTemplate = chkSE.Checked;
                         if(editor.ShowDialog(this) != DialogResult.OK) return;
                         if(chkSE.Checked) return;
@@ -121,34 +124,25 @@ namespace ContextMenuX.Controls
 
                 btnOK.Click += (sender, e) =>
                 {
-                    if(txtText.Text.IsNullOrWhiteSpace())
+                    string text = ItemText;
+                    if(text.IsNullOrWhiteSpace())
                     {
                         AppMessageBox.Show(AppString.Message.TextCannotBeEmpty);
+                        return;
                     }
-                    else
+                    try
                     {
-                        if(!rdoMulti.Checked)
+                        bool submenu = rdoMulti.Checked;
+                        string command = submenu ? null : BuildCommand();
+                        if(command != null)
                         {
-                            if(ItemFilePath.IsNullOrWhiteSpace())
-                            {
-                                AppMessageBox.Show(AppString.Message.CommandCannotBeEmpty);
-                                return;
-                            }
-                            if(ItemCommand.IndexOfAny(new[] { '\r', '\n', '\0' }) >= 0)
-                            {
-                                AppMessageBox.Show("命令模板不能包含换行或空字符。");
-                                return;
-                            }
-                            string[] issues = CommandTemplate.Inspect(ItemCommand);
+                            string[] issues = CommandEditorDialog.InspectCommand(command, null, out _, out _);
                             if(issues.Length > 0 && AppMessageBox.Show(string.Join("\n", issues) + "\n\n仍然创建此菜单？", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
                         }
-                        try
-                        {
-                            AddNewItem();
-                            DialogResult = DialogResult.OK;
-                        }
-                        catch(Exception exception) { AppMessageBox.Show(exception.Message); }
+                        AddNewItem(text, command, submenu);
+                        DialogResult = DialogResult.OK;
                     }
+                    catch(Exception exception) { AppMessageBox.Show(exception.Message); }
                 };
             }
 
@@ -202,12 +196,14 @@ namespace ContextMenuX.Controls
                 }
             }
 
-            private void AddNewItem()
+            private string BuildCommand() => chkSE.Checked
+                ? ShellExecuteDialog.GetCommand(ItemFilePath, Arguments, chkSE.Verb, chkSE.WindowStyle)
+                : CommandTemplate.Compose(CommandTemplate.RequireTarget(ItemFilePath, Arguments), Arguments);
+
+            private void AddNewItem(string text, string command, bool submenu)
             {
                 string path = ObjectPath.GetNewPathWithIndex($@"{ShellPath}\Item", ObjectPath.PathType.Registry, 0);
-                string command = rdoMulti.Checked ? null : chkSE.Checked
-                    ? ShellExecuteDialog.GetCommand(ItemFilePath, Arguments, chkSE.Verb, chkSE.WindowStyle) : ItemCommand;
-                RegistryEx.CreateTree(path, RegistryTreeOperations.CreateMenuPlan(ItemText, command, rdoMulti.Checked));
+                RegistryEx.CreateTree(path, RegistryTreeOperations.CreateMenuPlan(text, command, submenu));
                 NewItemRegPath = path;
             }
         }

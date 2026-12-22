@@ -8,6 +8,28 @@ namespace ContextMenuX.Methods
     /// <summary>Inspects command templates without launching programs or changing their arguments.</summary>
     public static class CommandTemplate
     {
+        internal static string RequireTarget(string program, string arguments)
+        {
+            if(ContainsLineBreakOrNull(program) || ContainsLineBreakOrNull(arguments))
+                throw new InvalidDataException("命令不能包含换行或空字符。");
+            program = program?.Trim() ?? "";
+            if(program.Length >= 2 && program[0] == '"' && program[program.Length - 1] == '"')
+                program = program.Substring(1, program.Length - 2);
+            if(string.IsNullOrWhiteSpace(program)) throw new InvalidDataException("命令目标不能为空。");
+            if(program.Contains('"')) throw new InvalidDataException("命令目标包含多余的双引号。");
+            return program;
+        }
+
+        internal static void RequireCommand(string template)
+        {
+            if(!TrySplit(template, out string program, out string arguments) || program.Contains('"'))
+                throw new InvalidDataException("无法识别命令目标，请检查程序路径及引号。");
+            if(ContainsLineBreakOrNull(template) || string.IsNullOrWhiteSpace(program))
+                throw new InvalidDataException("命令目标不能为空，命令不能包含换行或空字符。");
+        }
+
+        internal static bool ContainsLineBreakOrNull(string text) => text?.IndexOfAny(new[] { '\r', '\n', '\0' }) >= 0;
+
         public static string Compose(string program, string arguments)
         {
             program = (program ?? "").Trim();

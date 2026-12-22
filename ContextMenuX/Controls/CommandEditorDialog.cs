@@ -94,7 +94,8 @@ namespace ContextMenuX.Controls
                     AppMessageBox.Show("命令模板不能包含换行或空字符。");
                     return;
                 }
-                string[] issues = string.IsNullOrWhiteSpace(Command) ? Array.Empty<string>() : InspectCommand(out _, out _);
+                string[] issues = string.IsNullOrWhiteSpace(Command) ? Array.Empty<string>()
+                    : InspectCommand(Command, editWorkingDirectory ? WorkingDirectory : null, out _, out _);
                 if(issues.Length > 0 && AppMessageBox.Show(string.Join("\n", issues) + "\n\n仍然保存此命令模板？", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
                 DialogResult = DialogResult.OK;
             };
@@ -121,10 +122,10 @@ namespace ContextMenuX.Controls
             panel.Controls.Add(control, 0, row);
         }
 
-        string[] InspectCommand(out string launcher, out ShellCommand shell)
+        internal static string[] InspectCommand(string command, string workingDirectory, out string launcher, out ShellCommand shell)
         {
-            var issues = CommandTemplate.Inspect(Command, editWorkingDirectory ? WorkingDirectory : null);
-            if(!ShellCommandMigration.TryReadLauncher(Command, out launcher, out shell)) return issues;
+            var issues = CommandTemplate.Inspect(command, workingDirectory);
+            if(!ShellCommandMigration.TryReadLauncher(command, out launcher, out shell)) return issues;
 
             var targetIssues = string.IsNullOrWhiteSpace(shell.FileName)
                 ? new[] { "目标不能为空。" }
@@ -137,7 +138,7 @@ namespace ContextMenuX.Controls
         {
             string Preview(string text) => CommandTemplate.Preview(text, sample.Text, sampleDirectory.Text);
             replacementTemplate = null;
-            var issues = InspectCommand(out string launcher, out ShellCommand shell);
+            var issues = InspectCommand(Command, editWorkingDirectory ? WorkingDirectory : null, out string launcher, out ShellCommand shell);
             if(shell != null)
             {
                 preview.Text = $"目标 {Preview(shell.FileName)}\r\n参数 {Preview(shell.Arguments)}\r\n"

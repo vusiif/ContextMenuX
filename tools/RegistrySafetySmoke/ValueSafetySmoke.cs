@@ -1,5 +1,8 @@
 using ContextMenuX.Methods;
 using Microsoft.Win32;
+using System.Reflection;
+using System.Security.AccessControl;
+using System.Security.Principal;
 
 internal static class ValueSafetySmoke
 {
@@ -14,6 +17,8 @@ internal static class ValueSafetySmoke
         }
         var ops = new RegistryTreeOperations(Path.Combine(output, "value-backups"));
         ValueEditorSmoke.Run(root, output, check);
+        OpenWithActionSmoke.Run(root, output, check);
+        CheckBatchPreflight(root, output, check);
         object? Read(string target, string name) { using var key = RegistryEx.GetRegistryKey(target); return key?.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames); }
         void Expect<T>(Action action) where T : Exception
         {
@@ -97,6 +102,64 @@ internal static class ValueSafetySmoke
         string inferred = ops.SetValue(path, "LegacyLong", 1234567890123L);
         using(var key = RegistryEx.GetRegistryKey(path))
             check(key.GetValueKind("LegacyLong") == RegistryValueKind.String, "Default Int64 inference preserves Registry.SetValue string behavior");
+    }
+
+    private static void CheckBatchPreflight(string root, string output, Action<bool, string> check)
+    {
+        string firstPath = root + @"\DropEffectFirst";
+        string secondPath = root + @"\DropEffectSecond";
+        const string name = "DefaultDropEffect";
+        using var first = RegistryEx.GetRegistryKey(firstPath, true, true);
+        using var second = RegistryEx.GetRegistryKey(secondPath, true, true);
+        first.SetValue(name, 1, RegistryValueKind.DWord);
+        second.SetValue(name, 2, RegistryValueKind.DWord);
+        var ops = new RegistryTreeOperations(Path.Combine(output, "drop-effect-backups"));
+        var begin = typeof(RegistryTreeOperations).GetMethod("BeginValueEdit", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var save = typeof(RegistryTreeOperations).GetMethod("SaveEdits", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        Array Prepare()
+        {
+            object Edit(string path)
+            {
+                var edit = begin.Invoke(ops, new object[] { path, name, true })!;
+                return edit.GetType().GetMethod("Change", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(edit, new object[] { 4, RegistryValueKind.DWord })!;
+            }
+            object edit = Edit(firstPath);
+            var batch = Array.CreateInstance(edit.GetType(), 2);
+            batch.SetValue(edit, 0);
+            batch.SetValue(Edit(secondPath), 1);
+            return batch;
+        }
+        void Save(Array batch) => save.Invoke(ops, new object[] { batch });
+
+        var pending = Prepare();
+        string originalAcl = second.GetAccessControl().GetSecurityDescriptorSddlForm(AccessControlSections.Access);
+        using var user = WindowsIdentity.GetCurrent();
+        var denied = second.GetAccessControl();
+        denied.AddAccessRule(new RegistryAccessRule(user.User!, RegistryRights.SetValue, AccessControlType.Deny));
+        try
+        {
+            second.SetAccessControl(denied);
+            try { Save(pending); throw new InvalidOperationException("The denied batch unexpectedly succeeded."); }
+            catch(TargetInvocationException error) when(error.InnerException is UnauthorizedAccessException or System.Security.SecurityException) { }
+            check(first.GetValue(name) is 1 && second.GetValue(name) is 2
+                && (!Directory.Exists(ops.BackupDirectory) || Directory.GetFiles(ops.BackupDirectory).Length == 0),
+                "A later unwritable drop-effect target is refused before the first mutation or backup");
+        }
+        finally
+        {
+            var restored = new RegistrySecurity();
+            restored.SetSecurityDescriptorSddlForm(originalAcl, AccessControlSections.Access);
+            second.SetAccessControl(restored);
+        }
+        second.SetValue(name, 0, RegistryValueKind.DWord);
+        try { Save(pending); throw new InvalidOperationException("A stale drop-effect batch unexpectedly succeeded."); }
+        catch(TargetInvocationException error) when(error.InnerException is IOException) { }
+        check(first.GetValue(name) is 1 && second.GetValue(name) is 0,
+            "A later externally changed drop-effect target is preserved before any mutation");
+        Save(Prepare());
+        check(first.GetValue(name) is 4 && second.GetValue(name) is 4,
+            "A confirmed drop-effect batch updates all checked targets");
     }
 
     sealed class FailingValueOperations : RegistryTreeOperations

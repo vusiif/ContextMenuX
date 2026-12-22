@@ -89,8 +89,12 @@ namespace ContextMenuX.Methods
             if(depth > 16 || ++nodes > 1024) throw new InvalidDataException("增强菜单计划超出 16 层或 1024 项限制。");
             var tree = new RegistryTreeOperations.Tree();
             string defaultValue = ((XmlElement)node).GetAttribute("Default");
-            if(!string.IsNullOrWhiteSpace(defaultValue)) Put(tree, "", Environment.ExpandEnvironmentVariables(defaultValue), RegistryValueKind.String);
-            else if(node.Name == "Command") Put(tree, "", BuildCommand(node), RegistryValueKind.String);
+            if(!string.IsNullOrWhiteSpace(defaultValue))
+            {
+                defaultValue = Environment.ExpandEnvironmentVariables(defaultValue);
+                if(node.Name == "Command") CommandTemplate.RequireCommand(defaultValue);
+                Put(tree, "", defaultValue, RegistryValueKind.String);
+            }
             XmlNode values = node.SelectSingleNode("Value");
             if(Applies(values))
             {
@@ -108,6 +112,15 @@ namespace ContextMenuX.Methods
                         }
                     }
                 }
+            }
+            if(node.Name == "Command" && string.IsNullOrWhiteSpace(defaultValue))
+            {
+                // DelegateExecute registrations can use an empty default value in place of an executable.
+                bool delegates = node.SelectSingleNode("FileName | Arguments | ShellExecute") == null
+                    && tree.Values.Any(value => value.Name.Equals("DelegateExecute", StringComparison.OrdinalIgnoreCase)
+                        && value.Kind is RegistryValueKind.String or RegistryValueKind.ExpandString
+                        && Guid.TryParse(value.Data.GetString(), out _));
+                Put(tree, "", delegates ? "" : BuildCommand(node), RegistryValueKind.String);
             }
             XmlNode children = node.SelectSingleNode("SubKey");
             if(children != null)
@@ -160,11 +173,11 @@ namespace ContextMenuX.Methods
             arguments = Environment.ExpandEnvironmentVariables(arguments);
             arguments = argumentNode?.GetAttribute("Prefix") + arguments + argumentNode?.GetAttribute("Suffix");
             var shellExecute = (XmlElement)node.SelectSingleNode("ShellExecute");
-            if(file.IndexOfAny(new[] { '"', '\r', '\n', '\0' }) >= 0 || arguments.IndexOfAny(new[] { '\r', '\n', '\0' }) >= 0)
-                throw new InvalidDataException("增强菜单命令包含无效的路径、换行或空字符。");
-            if(shellExecute == null) return CommandTemplate.Compose(file, arguments);
+            if(shellExecute == null) return CommandTemplate.Compose(CommandTemplate.RequireTarget(file, arguments), arguments);
             string verb = shellExecute.HasAttribute("Verb") ? shellExecute.GetAttribute("Verb") : "open";
-            int style = shellExecute.HasAttribute("WindowStyle") ? Convert.ToInt32(shellExecute.GetAttribute("WindowStyle")) : 1;
+            int style = 1;
+            if(shellExecute.HasAttribute("WindowStyle") && !int.TryParse(shellExecute.GetAttribute("WindowStyle"), out style))
+                throw new InvalidDataException("ShellExecute 窗口样式必须是整数。");
             return ShellExecuteDialog.GetCommand(file, arguments, verb, style, Environment.ExpandEnvironmentVariables(shellExecute.GetAttribute("Directory")));
         }
 

@@ -79,96 +79,78 @@ namespace ContextMenuX.Controls
             }
         }
 
-        private bool OnlyInExplorer
-        {
-            get => Registry.GetValue(RegPath, "OnlyInBrowserWindow", null) != null;
-            set
-            {
-                if(value)
-                {
-                    if(!TryProtectOpenItem()) return;
-                    RegistryEx.SetValue(RegPath, "OnlyInBrowserWindow", "");
-                }
-                else RegistryEx.DeleteValue(RegPath, "OnlyInBrowserWindow");
-            }
-        }
-
-        private bool OnlyWithShift
-        {
-            get => Registry.GetValue(RegPath, "Extended", null) != null;
-            set
-            {
-                if(value)
-                {
-                    if(!TryProtectOpenItem()) return;
-                    RegistryEx.SetValue(RegPath, "Extended", "");
-                }
-                else RegistryEx.DeleteValue(RegPath, "Extended");
-            }
-        }
-
-        private bool NoWorkingDirectory
-        {
-            get => Registry.GetValue(RegPath, "NoWorkingDirectory", null) != null;
-            set
-            {
-                if(!TryProtectOpenItem()) return;
-                if(value) RegistryEx.SetValue(RegPath, "NoWorkingDirectory", "");
-                else RegistryEx.DeleteValue(RegPath, "NoWorkingDirectory");
-            }
-        }
-
-        private bool NeverDefault
-        {
-            get => Registry.GetValue(RegPath, "NeverDefault", null) != null;
-            set
-            {
-                if(!TryProtectOpenItem()) return;
-                if(value) RegistryEx.SetValue(RegPath, "NeverDefault", "");
-                else RegistryEx.DeleteValue(RegPath, "NeverDefault");
-            }
-        }
-
         private bool ShowAsDisabledIfHidden
         {
             get => Registry.GetValue(RegPath, "ShowAsDisabledIfHidden", null) != null;
-            set
+            set => SetVisibility(ItemVisible, value);
+        }
+
+        private string menuPath;
+
+        private void EnsureMenuPath(string path)
+        {
+            if(!string.Equals(path, RegPath, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("菜单位置已变化，请刷新后重试。");
+        }
+
+        private RegistryTreeOperations.ValueEdit ReadMenuEdit(ToolStripMenuItem item, string name)
+        {
+            try
             {
-                if(!TryProtectOpenItem()) return;
-                SetVisibility(ItemVisible, value);
+                var edit = RegistryEx.BeginValueEdit(RegPath, name);
+                item.Tag = edit;
+                return edit;
+            }
+            catch(Exception error) when(error is IOException or InvalidOperationException or NotSupportedException
+                or UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                // A readable merged registration may not have a single writable source.
+                item.Tag = error;
+                return null;
             }
         }
 
-        private Positions ItemPosition
+        private static RegistryTreeOperations.ValueEdit GetMenuEdit(ToolStripMenuItem item) =>
+            item.Tag as RegistryTreeOperations.ValueEdit ?? throw new IOException(
+                (item.Tag as Exception)?.Message ?? "菜单属性未读取，请刷新后重试。");
+
+        private void ReadFlag(ToolStripMenuItem item, string name)
         {
-            get
+            var edit = ReadMenuEdit(item, name);
+            item.Checked = edit == null ? Registry.GetValue(RegPath, name, null) != null : edit.Before != null;
+        }
+
+        private void ToggleFlag(ToolStripMenuItem item, bool protectWhenRemoving)
+        {
+            string path = menuPath;
+            var edit = GetMenuEdit(item);
+            bool enable = edit.Before == null;
+            if((enable || protectWhenRemoving) && !TryProtectOpenItem()) return;
+            EnsureMenuPath(path);
+            RegistryEx.SaveEdits(edit.Change(enable ? "" : null, edit.Before?.Kind ?? RegistryValueKind.String));
+        }
+
+        private void SetPosition(Positions position)
+        {
+            EnsureMenuPath(menuPath);
+            string value = position switch
             {
-                string value = Registry.GetValue(RegPath, "Position", null)?.ToString()?.ToLower();
-                switch(value)
-                {
-                    case "top":
-                        return Positions.Top;
-                    case "bottom":
-                        return Positions.Bottom;
-                    default:
-                        return Positions.Default;
-                }
-            }
-            set
-            {
-                switch(value)
-                {
-                    case Positions.Top:
-                        RegistryEx.SetValue(RegPath, "Position", "top");
-                        break;
-                    case Positions.Bottom:
-                        RegistryEx.SetValue(RegPath, "Position", "bottom");
-                        break;
-                    case Positions.Default:
-                        RegistryEx.DeleteValue(RegPath, "Position");
-                        break;
-                }
-            }
+                Positions.Top => "top",
+                Positions.Bottom => "bottom",
+                _ => null
+            };
+            RegistryEx.SaveEdits(GetMenuEdit(TsiPosition).TextChange(RegPath, value));
+        }
+
+        private void ToggleDisabledDisplay()
+        {
+            string path = menuPath;
+            bool previous = TsiShowAsDisabled.Checked;
+            if(!TryProtectOpenItem()) return;
+            EnsureMenuPath(path);
+            if(ShowAsDisabledIfHidden != previous)
+                throw new IOException("菜单显示设置已变化，请刷新后重试。");
+            ShowAsDisabledIfHidden = !previous;
         }
 
         private void SetVisibility(bool visible, bool? showDisabled = null) =>
@@ -376,25 +358,43 @@ namespace ContextMenuX.Controls
                 TsiChangeCommand, TsiFileProperties, TsiFileLocation, TsiRegLocation, TsiRegExport, TsiClsidLocation});
 
             TsiDeleteIcon.Click += (sender, e) => UpdateIcon(DeleteIcon);
-            TsiSetTop.Click += (sender, e) => this.ItemPosition = Positions.Top;
-            TsiSetBottom.Click += (sender, e) => this.ItemPosition = Positions.Bottom;
-            TsiDefault.Click += (sender, e) => this.ItemPosition = Positions.Default;
-            TsiOnlyInExplorer.Click += (sender, e) => this.OnlyInExplorer = !TsiOnlyInExplorer.Checked;
-            TsiOnlyWithShift.Click += (sender, e) => this.OnlyWithShift = !TsiOnlyWithShift.Checked;
-            TsiNoWorkDir.Click += (sender, e) => this.NoWorkingDirectory = !TsiNoWorkDir.Checked;
-            TsiNeverDefault.Click += (sender, e) => this.NeverDefault = !TsiNeverDefault.Checked;
-            TsiShowAsDisabled.Click += (sender, e) =>
+            TsiSetTop.Click += (sender, e) => ChangeMenuProperty(() => SetPosition(Positions.Top));
+            TsiSetBottom.Click += (sender, e) => ChangeMenuProperty(() => SetPosition(Positions.Bottom));
+            TsiDefault.Click += (sender, e) => ChangeMenuProperty(() => SetPosition(Positions.Default));
+            TsiOnlyInExplorer.Click += (sender, e) => ChangeMenuProperty(() => ToggleFlag(TsiOnlyInExplorer, false));
+            TsiOnlyWithShift.Click += (sender, e) => ChangeMenuProperty(() => ToggleFlag(TsiOnlyWithShift, false));
+            TsiNoWorkDir.Click += (sender, e) => ChangeMenuProperty(() => ToggleFlag(TsiNoWorkDir, true));
+            TsiNeverDefault.Click += (sender, e) => ChangeMenuProperty(() => ToggleFlag(TsiNeverDefault, true));
+            TsiShowAsDisabled.Click += (sender, e) => ChangeMenuProperty(ToggleDisabledDisplay);
+            TsiClsidLocation.Click += (sender, e) => ExternalProgram.JumpRegEdit(GuidInfo.GetClsidPath(Guid), null, AppConfig.OpenMoreRegedit);
+            ContextMenuStrip.Opening += (sender, e) =>
             {
-                try { ShowAsDisabledIfHidden = !TsiShowAsDisabled.Checked; }
+                try { RefreshMenuItem(); }
                 catch(Exception error)
                 {
-                    ChkVisible.Enabled = false;
-                    AppMessageBox.Show("菜单显示设置未完成，请刷新核对实际状态。\r\n" + error.Message);
+                    e.Cancel = true;
+                    AppMessageBox.Show("无法读取菜单属性，请刷新核对。\r\n" + error.Message);
                 }
             };
-            TsiClsidLocation.Click += (sender, e) => ExternalProgram.JumpRegEdit(GuidInfo.GetClsidPath(Guid), null, AppConfig.OpenMoreRegedit);
-            ContextMenuStrip.Opening += (sender, e) => RefreshMenuItem();
             TsiShieldIcon.Click += (sender, e) => UpdateIcon(UseShieldIcon);
+        }
+
+        private void ChangeMenuProperty(Action change)
+        {
+            string failure = null;
+            try { change(); }
+            catch(Exception error) { failure = error.Message; }
+            try
+            {
+                RefreshMenuItem();
+                ChkVisible.SetCheckedWithoutNotify(ItemVisible);
+            }
+            catch(Exception error)
+            {
+                ChkVisible.Enabled = false;
+                failure = (failure == null ? "" : failure + "\r\n") + "无法读回菜单属性。\r\n" + error.Message;
+            }
+            if(failure != null) AppMessageBox.Show("菜单属性操作后请刷新核对实际状态。\r\n" + failure);
         }
 
         private void RefreshIcon()
@@ -449,14 +449,17 @@ namespace ContextMenuX.Controls
 
         private void RefreshMenuItem()
         {
+            menuPath = null;
+            using(var key = RegistryEx.GetRegistryKey(RegPath))
+                if(key == null) throw new IOException("菜单已不存在，请刷新后重试。");
             TsiOnlyWithShift.Visible = !IsSubItem;
             TsiDeleteMe.Enabled = !(IsOpenItem && AppConfig.ProtectOpenItem);
-            TsiNoWorkDir.Checked = this.NoWorkingDirectory;
+            ReadFlag(TsiNoWorkDir, "NoWorkingDirectory");
             TsiShowAsDisabled.Visible = WinOsVersion.Current >= WinOsVersion.Win10_1703;
             TsiShowAsDisabled.Checked = this.ShowAsDisabledIfHidden;
             TsiChangeCommand.Visible = !IsMultiItem && Guid.Equals(Guid.Empty);
             TsiClsidLocation.Visible = GuidInfo.GetClsidPath(Guid) != null;
-            if(!this.IsSubItem) TsiOnlyWithShift.Checked = this.OnlyWithShift;
+            if(!IsSubItem) ReadFlag(TsiOnlyWithShift, "Extended");
 
             if(WinOsVersion.Current >= WinOsVersion.Vista)
             {
@@ -478,21 +481,16 @@ namespace ContextMenuX.Controls
 
                 if(!IsSubItem)
                 {
-                    TsiOnlyInExplorer.Checked = this.OnlyInExplorer;
-                    TsiNeverDefault.Checked = this.NeverDefault;
-                    TsiDefault.Checked = TsiSetTop.Checked = TsiSetBottom.Checked = false;
-                    switch(this.ItemPosition)
-                    {
-                        case Positions.Default:
-                            TsiDefault.Checked = true;
-                            break;
-                        case Positions.Top:
-                            TsiSetTop.Checked = true;
-                            break;
-                        case Positions.Bottom:
-                            TsiSetBottom.Checked = true;
-                            break;
-                    }
+                    ReadFlag(TsiOnlyInExplorer, "OnlyInBrowserWindow");
+                    ReadFlag(TsiNeverDefault, "NeverDefault");
+                    var positionEdit = ReadMenuEdit(TsiPosition, "Position");
+                    string position = positionEdit == null ? Registry.GetValue(RegPath, "Position", null) as string
+                        : positionEdit.Data as string;
+                    if(positionEdit?.Before?.Kind == RegistryValueKind.ExpandString && position != null)
+                        position = Environment.ExpandEnvironmentVariables(position);
+                    TsiSetTop.Checked = string.Equals(position, "top", StringComparison.OrdinalIgnoreCase);
+                    TsiSetBottom.Checked = string.Equals(position, "bottom", StringComparison.OrdinalIgnoreCase);
+                    TsiDefault.Checked = !TsiSetTop.Checked && !TsiSetBottom.Checked;
                 }
             }
             else
@@ -502,6 +500,7 @@ namespace ContextMenuX.Controls
                 TsiOnlyInExplorer.Visible = false;
                 TsiNeverDefault.Visible = false;
             }
+            menuPath = RegPath;
         }
 
         private void ShowSubItems()

@@ -174,6 +174,13 @@ internal static class CommandSmoke
         }
         string shellCommand = (string)shellExecute.GetMethod("GetCommand")!.Invoke(null, new object?[]
             { executable, "\"a b\" \"%V\"", "print", 3, @"C:\work folder" })!;
+        string unresolvedShellTargetFixture = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"), "missing.exe");
+        string missingTarget = (string)shellExecute.GetMethod("GetCommand")!.Invoke(null, new object?[]
+            { unresolvedShellTargetFixture, "\"%V\" %*", "open", 1, null })!;
+        string[] launchIssues = (string[])type.GetMethod("InspectCommand", hiddenStatic)!.Invoke(null,
+            new object?[] { missingTarget, null, null, null })!;
+        Check(launchIssues.Any(issue => issue.StartsWith("ShellExecute 目标") && issue.Contains(unresolvedShellTargetFixture)),
+            "final ShellExecute command inspection checks the encoded target");
         bool split = CommandTemplate.TrySplit(shellCommand, out string launcher, out string launcherArguments);
         string payload = launcherArguments.Split(' ')[0];
         Type shellTemplate = Type.GetType("ContextMenuX.Methods.ShellCommand, ContextMenuX.ShellLauncher", true)!;

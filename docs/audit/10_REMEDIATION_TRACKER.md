@@ -1,5 +1,20 @@
 # ContextMenuX 问题清单与修复记录
 
+## 2026-12-15 全量代码审查与后续交接
+
+对应 [2026-12-15 全量代码审查报告](12_SWARM_CODE_REVIEW.md)。基线仍为本地提交 `afca129`（工作区含未提交源码、测试与文档改动，另含新增未跟踪的 `RegistryValueEdits.cs`、`ShellNewDiagnostics.cs`、`Publish-Portable.ps1` 及 4 个冒烟测试文件）。本轮通过 WSL2 调用 Windows 主机 `.NET 10.0.403` SDK 重建 `ContextMenuX.sln`（`--no-restore --no-incremental`）通过，保留既有 `SYSLIB0001`（`EncodingType.cs:20`）警告；未重新执行 `Invoke-Validation.ps1` 与便携包发布。
+
+下表汇总本次审查新确认并经 `verifier` 核验的待处理优先项（完整 Medium/Low 及误报剔除清单见审查报告）：
+
+| 优先级 | 主题 | 核心位置与问题摘要 | 接续动作 |
+| --- | --- | --- | --- |
+| **P0** | 路径边界绕过 | `FileOperations.Normalize` 先于 `Path.GetFullPath` 判断 `\\`，`//server/share` 与 `//?/C:/...` 可绕过 UNC/设备拦截；`FileOperations.Execute` 与 `DirectoryOperations.Within` 未剥离尾斜杠 | 先规范化路径再检查 UNC/设备前缀，并统一修剪基准目录尾随 `\` |
+| **P0** | INI 注入与空值异常 | `IniWriter.SetValue` 未过滤 `\r`/`\n`（影响 `DesktopIni`、`AppConfig`、`LanguagesBox` 等）；`DesktopIni.SetLocalizedFileNames` 缺少空路径守卫 | 在 `IniWriter.SetValue` 拒绝换行符，补齐 `DesktopIni` 空值判断 |
+| **P0** | `WinXHasher` COM 签名与 HRESULT | `SHCreateItemFromParsingName` 声明 `PreserveSig = false` 却返回 `uint`；`HashLnk` 未检查 `PSGetPropertyKeyFromName`/`HashData` HRESULT | 将 `SHCreateItemFromParsingName` 返回类型改为 `void` 并校验 HRESULT |
+| **P0** | 语言包更新校验与静默降级 | `UAWebClient.LanguageSources` 丢弃 `sha`/`size`；`SaveLanguage` 未做 `CheckSafePath`；`Updater.UpdateLanguagesAsync` 目录为空时绕过目录直接下载 | 强制校验文件摘要/大小与路径安全，取消无目录时的直接下载回退 |
+| **P1** | UI 与外部调用崩溃防护 | `ShellList`（剪贴板/写注册表/`CurrentExtension == ""`）、`ShellItem` 菜单属性、`OpenWithItem`（空/缺失路径）、`ExternalProgram`（`OpenDirectory`/`OpenWebUrl`/`RestartExplorer`/`OpenNotepadWithText`）缺少保护；`RichTextBoxExtension.LoadXml` 与 `FileExtension.GetExtentionInfo` 存在越界/未检查返回值；`SingleInstance` 无互斥锁且重启超时窗口紧 | 补齐 `try/catch`、前置存在性与边界/HRESULT 校验；改用命名 `Mutex` 实现单实例并优化重启时序 |
+| **P2** | 打包校验与产物清理 | `artifacts/` 与 `dist/` 混存旧版及调试符号；`Publish-Portable.ps1` `$required` 遗漏运行时配置；`Invoke-Validation.ps1` 与 CI 未实测便携包内 `ContextMenuX.exe` / `ShellLauncher.exe` 启动；`GuestSmoke.ps1` 默认包名与校验逻辑待同步；`zh-TW.ini` 缺 11 键且 `Update.ini` 过时 | 清理旧产物与测试残留，补齐便携包启动冒烟测试与 `GuestSmoke.ps1` 同步，完成 P0/P1 修复后在干净工作树重跑全量校验与 Win10 干净机验收 |
+
 ## 2026-12-13 新建菜单兼容性与冲突处理
 
 当前手测入口为 `dist/ShellNewTest-20261213/ContextMenuX.exe`。同日较早的 SafetyTest 包未包含这次修改。退出旧版本后再运行，两个版本都访问本机实际注册表。

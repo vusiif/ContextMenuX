@@ -63,11 +63,19 @@ internal static class CreationSafetySmoke
         {
             formType.GetProperty("ShellPath")!.SetValue(form, root + @"\NewShellFixture");
             formType.GetProperty("ItemText")!.SetValue(form, "Form Menu");
+            MethodInfo buildCommand = formType.GetMethod("BuildCommand", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            MethodInfo addItem = formType.GetMethod("AddNewItem", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            formType.GetProperty("ItemFilePath")!.SetValue(form, "note\"pad.exe");
+            try { buildCommand.Invoke(form, null); throw new InvalidOperationException("A malformed program path was accepted"); }
+            catch(TargetInvocationException error) when(error.InnerException is InvalidDataException) { }
+            check(!Exists(root + @"\NewShellFixture"), "Invalid new-shell command is refused before creating a menu");
             formType.GetProperty("ItemFilePath")!.SetValue(form, "notepad.exe");
             formType.GetProperty("Arguments")!.SetValue(form, "/a /b");
-            formType.GetMethod("AddNewItem", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(form, null);
+            string reviewed = (string)buildCommand.Invoke(form, null)!;
+            formType.GetProperty("Arguments")!.SetValue(form, "later edit");
+            addItem.Invoke(form, new object[] { "Form Menu", reviewed, false });
             string result = (string)formType.GetProperty("NewItemRegPath")!.GetValue(form)!;
-            check((string?)Registry.GetValue(result + @"\command", "", null) == "\"notepad.exe\" /a /b", "Actual new-shell form backend uses guarded creation and preserves multiple arguments");
+            check((string?)Registry.GetValue(result + @"\command", "", null) == "\"notepad.exe\" /a /b", "Actual new-shell form persists the reviewed command without rebuilding it from the controls");
             Type config = assembly.GetType("ContextMenuX.Methods.AppConfig", true)!;
             string backups = Path.Combine((string)config.GetField("BackupDir")!.GetValue(null)!, "RegistryOperations");
             string snapshot = Directory.GetFiles(backups, "*.registry.json")

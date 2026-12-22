@@ -104,9 +104,12 @@ namespace ContextMenuX.Controls
             Bind(chkOpenMoreExplorer, value => AppConfig.OpenMoreExplorer = value);
             Bind(chkHideDisabledItems, value => AppConfig.HideDisabledItems = value);
             Bind(chkHideSysStoreItems, value => AppConfig.HideSysStoreItems = value);
-            cmbRepo.SelectionChangeCommitted += (sender, e) => AppConfig.RequestUseGithub = cmbRepo.SelectedIndex == 0;
+            cmbRepo.SelectionChangeCommitted += (sender, e) =>
+                SaveSelection(cmbRepo, () => AppConfig.RequestUseGithub = cmbRepo.SelectedIndex == 0,
+                    () => AppConfig.RequestUseGithub ? 0 : 1);
             Bind(chkShowFilePath, value => AppConfig.ShowFilePath = value);
-            cmbUpdate.SelectionChangeCommitted += (sender, e) => ChangeUpdateFrequency();
+            cmbUpdate.SelectionChangeCommitted += (sender, e) =>
+                SaveSelection(cmbUpdate, ChangeUpdateFrequency, GetUpdateSelectIndex);
             cmbConfigDir.SelectionChangeCommitted += (sender, e) => ChangeConfigDir();
             cmbEngine.SelectionChangeCommitted += (sender, e) => ChangeEngineUrl();
             this.ResumeLayout();
@@ -292,6 +295,22 @@ namespace ContextMenuX.Controls
             }
             catch(Exception error) { AppMessageBox.Show("搜索引擎设置保存未完成。\r\n" + error.Message); }
             cmbEngine.SelectedIndex = GetEngineSelectIndex();
+        }
+
+        private static void SaveSelection(ComboBox combo, Action save, Func<int> read)
+        {
+            try { save(); }
+            catch(Exception error)
+            {
+                try { combo.SelectedIndex = read(); }
+                catch(Exception readError)
+                {
+                    combo.SelectedIndex = -1;
+                    AppMessageBox.Show("设置保存失败，无法读取当前值。\r\n" + error.Message + "\r\n" + readError.Message);
+                    return;
+                }
+                AppMessageBox.Show("设置保存失败。\r\n" + error.Message);
+            }
         }
 
         private void ChangeUpdateFrequency()

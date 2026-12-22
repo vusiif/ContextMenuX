@@ -27,7 +27,11 @@ namespace ContextMenuX.Controls
                 if(i > 0) boxs[i].ContextMenuStrip = cms;
             }
             items[0].Click += (sender, e) => ExternalProgram.OpenNotepadWithText(GetInitialText());
-            items[2].Click += (sender, e) => SaveFile();
+            items[2].Click += (sender, e) =>
+            {
+                try { SaveFile(); }
+                catch(Exception error) { AppMessageBox.Show("字典导出未完成。\r\n" + error.Message); }
+            };
             boxs[0].Controls.Add(btnOpenDir);
             btnOpenDir.Top = boxs[0].Height - btnOpenDir.Height;
             ToolTipBox.SetToolTip(btnOpenDir, AppString.Menu.FileLocation);
@@ -85,8 +89,7 @@ namespace ContextMenuX.Controls
                         break;
                 }
                 dlg.Filter = $"{dlg.FileName}|*{Path.GetExtension(dlg.FileName)}";
-                Directory.CreateDirectory(dirPath);
-                dlg.InitialDirectory = dirPath;
+                dlg.InitialDirectory = Directory.Exists(dirPath) ? dirPath : AppConfig.ConfigDir;
                 if(dlg.ShowDialog() == DialogResult.OK)
                 {
                     File.WriteAllText(dlg.FileName, GetInitialText(), Encoding.Unicode);

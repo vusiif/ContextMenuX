@@ -48,12 +48,18 @@ namespace ContextMenuX.Methods
         {
             lock(Gate)
             {
-                foreach(var (edit, _) in changes)
+                foreach(var (edit, after) in changes)
                 {
                     var current = BeginValueEdit(edit.Path, edit.Name, edit.KeyExisted);
                     if(!current.Physical.Equals(edit.Physical, StringComparison.OrdinalIgnoreCase)
                         || current.KeyExisted != edit.KeyExisted || !SameRegistryValue(current.Before, edit.Before))
                         throw new IOException("编辑期间注册表项、类型或数据已变化，请刷新后重试。");
+                    if(changes.Length > 1 && edit.KeyExisted && !SameRegistryValue(edit.Before, after))
+                    {
+                        using var key = Open(edit.Physical, true);
+                        if(key == null) throw new IOException("注册表项已不存在，请刷新后重试。");
+                        _ = ValueKeySecurity(key);
+                    }
                 }
                 var completed = new Stack<string>();
                 var created = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

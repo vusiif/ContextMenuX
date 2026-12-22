@@ -2,7 +2,15 @@
 
 提交说明：用户已授权先提交并推送当前源码、测试工具和项目文档，再继续实现。下文“未提交”描述保留其记录时点含义，当前 Git 状态以实际提交历史为准。`.sandbox-test/`、bin/obj、artifacts 和本机快照结果不纳入提交。
 
-## 当前状态（2026-12-12）
+## 当前状态（2026-12-15，Swarm 全量代码审查）
+
+已完成新一轮只读全量代码审查与独立核验，完整报告见 [12_SWARM_CODE_REVIEW.md](12_SWARM_CODE_REVIEW.md)，后续整改与验证接续见 [统一问题清单与修复记录](10_REMEDIATION_TRACKER.md)。
+
+- **代码基线与构建**：基线提交 `afca129`，工作区仍有大量未提交的整改与新增测试文件；通过 WSL2 调用 Windows `.NET 10.0.403` SDK 执行 `dotnet.exe build ContextMenuX.sln --no-restore --no-incremental -v:minimal` 通过（`0 错误`、`1 警告`：`EncodingType.cs:20` `SYSLIB0001`）。本轮未重跑自动化冒烟测试与便携发布脚本。
+- **审查结论**：此前 `10_REMEDIATION_TRACKER.md` 记录的 `F-01`–`F-09k` 修复已核对落地；本轮确认 **0 个 Critical、13 类 High** 及若干 Medium/Low 问题（含路径边界绕过、`IniWriter` 换行注入、`WinXHasher` P/Invoke 签名、语言包更新缺少完整性校验、`ShellList`/`ShellItem`/`OpenWithItem`/`ExternalProgram` 异常崩溃、`SingleInstance` 竞态及 `artifacts/`/`dist/` 过期混杂等），并剔除 3 项误报。
+- **接续重点**：优先处理 `12_SWARM_CODE_REVIEW.md` 中的 P0/P1 安全与崩溃缺陷，随后在干净工作树重跑 `./tools/Invoke-Validation.ps1 -Publish`、补测便携包内 `ContextMenuX.exe` 与 `ContextMenuX.ShellLauncher.exe` 实启，并清理/提交工作区。
+
+## 上一批状态（2026-12-12）
 
 以 [统一问题清单与修复记录](10_REMEDIATION_TRACKER.md) 为准。下方各批次保留当时的版本、测试数据与未验收事项。
 

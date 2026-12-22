@@ -4,6 +4,7 @@ using Microsoft.Win32;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace ContextMenuX.Controls
@@ -46,9 +47,16 @@ namespace ContextMenuX.Controls
             {
                 using(InputDialog dlg = new InputDialog { Title = AppString.Dialog.InputGuid })
                 {
-                    if(GuidEx.TryParse(Clipboard.GetText(), out Guid guid)) dlg.Text = guid.ToString();
+                    try
+                    {
+                        if(GuidEx.TryParse(Clipboard.GetText(), out Guid clipboardGuid)) dlg.Text = clipboardGuid.ToString();
+                    }
+                    catch(ExternalException error)
+                    {
+                        AppMessageBox.Show("无法读取剪贴板，请手动输入 GUID。\r\n" + error.Message);
+                    }
                     if(dlg.ShowDialog() != DialogResult.OK) return;
-                    if(GuidEx.TryParse(dlg.Text, out guid))
+                    if(GuidEx.TryParse(dlg.Text, out Guid guid))
                     {
                         string value = guid.ToString("B");
                         for(int i = 1; i < Controls.Count; i++)

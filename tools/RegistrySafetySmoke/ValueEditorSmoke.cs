@@ -38,6 +38,30 @@ internal static class ValueEditorSmoke
         using var shell = Row("ShellItem", path);
         check((string?)Get(shell, "ItemCommand") == command && (string?)Get(shell, "IconLocation") == icon,
             "Shell controls read raw command and icon paths");
+        ToolStripMenuItem Menu(string name) => (ToolStripMenuItem)shell.GetType()
+            .GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(shell)!;
+        var setTop = Menu("TsiSetTop");
+        var setBottom = Menu("TsiSetBottom");
+        var onlyWithShift = Menu("TsiOnlyWithShift");
+        parent.SetValue("Position", "top", expand);
+        Invoke(shell, "RefreshMenuItem");
+        check(setTop.Checked && !setBottom.Checked, "Shell position menu reads the current value");
+        setBottom.PerformClick();
+        check(Raw(parent, "Position", "bottom") && setBottom.Checked && !setTop.Checked,
+            "Shell position click preserves the value kind and reads back the result");
+        onlyWithShift.PerformClick();
+        check(parent.GetValue("Extended") is "" && onlyWithShift.Checked,
+            "Shell attribute click adds the marker and reads back the result");
+        onlyWithShift.PerformClick();
+        check(parent.GetValue("Extended") == null && !onlyWithShift.Checked,
+            "Shell attribute click removes the marker and reads back the result");
+        parent.SetValue("Extended", "");
+        Invoke(shell, "RefreshMenuItem");
+        parent.SetValue("Extended", "external", expand);
+        Refuse(() => Invoke(shell, "ToggleFlag", onlyWithShift, false));
+        check(Raw(parent, "Extended", "external"), "Shell attribute edits preserve concurrent data and type changes");
+        parent.DeleteValue("Extended");
+        parent.DeleteValue("Position");
         Set(shell, "ItemCommand", command + " /a");
         Set(shell, "ItemText", "%TMP%");
         check(Raw(target, "", command + " /a") && Raw(parent, "MUIVerb", "%TMP%"), "Shell command and label retain expandable type");

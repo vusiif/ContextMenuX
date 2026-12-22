@@ -1,6 +1,7 @@
 ﻿using ContextMenuX.Methods;
 using System;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace ContextMenuX.Controls
@@ -70,30 +71,50 @@ namespace ContextMenuX.Controls
                     {
                         AppMessageBox.Show(AppString.Message.CommandCannotBeEmpty);
                     }
-                    else if(rdoFile.Checked && !ObjectPath.GetFullFilePath(ItemFilePath, out _))
+                    else if(rdoFile.Checked)
                     {
-                        AppMessageBox.Show(AppString.Message.FileNotExists);
+                        if(!ObjectPath.GetFullFilePath(ItemFilePath, out string path))
+                        {
+                            AppMessageBox.Show(AppString.Message.FileNotExists);
+                            return;
+                        }
+                        if(IsShortcut(path))
+                        {
+                            if(!TryReadShortcut(path, false, out string target, out _)) return;
+                            ItemFilePath = target;
+                        }
+                        DialogResult = DialogResult.OK;
                     }
-                    else if(rdoFolder.Checked && !Directory.Exists(ItemFilePath))
-                    {
-                        AppMessageBox.Show(AppString.Message.FolderNotExists);
-                    }
+                    else if(!Directory.Exists(ItemFilePath)) AppMessageBox.Show(AppString.Message.FolderNotExists);
                     else DialogResult = DialogResult.OK;
                 };
+            }
 
-                txtFilePath.TextChanged += (sender, e) =>
+            private static bool IsShortcut(string path) =>
+                string.Equals(Path.GetExtension(path), ".lnk", StringComparison.OrdinalIgnoreCase);
+
+            private static bool TryReadShortcut(string path, bool importArguments, out string target, out string arguments)
+            {
+                target = path;
+                arguments = null;
+                try
                 {
-                    if(Path.GetExtension(ItemFilePath).ToLower() == ".lnk")
+                    if(!File.Exists(path)) throw new FileNotFoundException(AppString.Message.FileNotExists, path);
+                    using var shortcut = new ShellLink(path);
+                    string candidate = shortcut.TargetPath;
+                    // Keep a shell namespace link if it has no ordinary filesystem target.
+                    if(File.Exists(candidate))
                     {
-                        using(ShellLink shortcut = new ShellLink(ItemFilePath))
-                        {
-                            if(File.Exists(shortcut.TargetPath))
-                            {
-                                ItemFilePath = shortcut.TargetPath;
-                            }
-                        }
+                        if(importArguments) arguments = shortcut.Arguments;
+                        target = candidate;
                     }
-                };
+                    return true;
+                }
+                catch(Exception error) when(error is IOException or UnauthorizedAccessException or ExternalException)
+                {
+                    AppMessageBox.Show("无法读取快捷方式。\r\n" + error.Message);
+                    return false;
+                }
             }
 
             private void BrowseFile()
@@ -103,23 +124,13 @@ namespace ContextMenuX.Controls
                     dlg.Filter = this.FileFilter;
                     //取消获取lnk目标路径，可选中UWP快捷方式
                     dlg.DereferenceLinks = false;
-                    if(dlg.ShowDialog() == DialogResult.OK)
-                    {
-                        ItemFilePath = dlg.FileName;
-                        string extension = Path.GetExtension(dlg.FileName).ToLower();
-                        if(extension == ".lnk")
-                        {
-                            using(ShellLink shortcut = new ShellLink(dlg.FileName))
-                            {
-                                if(File.Exists(shortcut.TargetPath))
-                                {
-                                    ItemFilePath = shortcut.TargetPath;
-                                    Arguments = shortcut.Arguments;
-                                }
-                            }
-                        }
-                        ItemText = Path.GetFileNameWithoutExtension(dlg.FileName);
-                    }
+                    if(dlg.ShowDialog() != DialogResult.OK) return;
+                    string target = dlg.FileName;
+                    string arguments = null;
+                    if(IsShortcut(dlg.FileName) && !TryReadShortcut(dlg.FileName, true, out target, out arguments)) return;
+                    ItemFilePath = target;
+                    if(arguments != null) Arguments = arguments;
+                    ItemText = Path.GetFileNameWithoutExtension(dlg.FileName);
                 }
             }
 

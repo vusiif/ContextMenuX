@@ -61,6 +61,19 @@ internal static class EnhanceTreeSmoke
             check(!File.Exists(added) && File.ReadAllBytes(existing).SequenceEqual(original), "invalid later XML value fails during planning before earlier scripts are written");
             Reject<InvalidDataException>(() => Build(xml.Replace("FileName='Existing.vbs'", "FileName='New.vbs'")));
             check(!File.Exists(added), "conflicting planned writes to one script are refused before mutation");
+            string noTarget = "<Command><Arguments><CreateFile FileName='Orphan.vbs' Content='unused'/></Arguments></Command>";
+            Reject<InvalidDataException>(() => Build(noTarget));
+            Reject<InvalidDataException>(() => Build("<Command><FileName>tool.exe</FileName><ShellExecute WindowStyle='11'/></Command>"));
+            Reject<InvalidDataException>(() => Build("<Command Default='&quot;&quot; /a'/>"));
+            check(!File.Exists(Path.Combine(scripts, "Orphan.vbs")), "Invalid enhancement targets and window styles are refused before preparing files");
+            string legacyPath = root + @"\LegacyEnhanceCommand";
+            Create(Build("<Command Default='explorer.exe &quot;%v&quot;'/>"), legacyPath);
+            check(Registry.GetValue(legacyPath, "", null) is "explorer.exe \"%v\"", "Legacy enhancement commands preserve their original shell arguments");
+            string delegatedPath = root + @"\DelegatedEnhanceCommand";
+            const string delegateGuid = "{48527bb3-e8de-450b-8910-8c4099cb8624}";
+            Create(Build($"<Command><Value><REG_SZ DelegateExecute='{delegateGuid}'/></Value></Command>"), delegatedPath);
+            check(Registry.GetValue(delegatedPath, "", null) is "" && Registry.GetValue(delegatedPath, "DelegateExecute", null) is delegateGuid,
+                "DelegateExecute-only enhancement commands retain their empty default value");
 
             var createPrepared = typeof(RegistryTreeOperations).GetMethod("CreateTree", BindingFlags.Instance | BindingFlags.NonPublic, null,
                 new[] { typeof(string), typeof(RegistryTreeOperations.Tree), typeof(Func<string>), typeof(Action<string>) }, null)!;

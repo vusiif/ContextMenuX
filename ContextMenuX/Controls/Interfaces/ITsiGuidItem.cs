@@ -2,6 +2,7 @@
 using ContextMenuX.Methods;
 using System;
 using System.Drawing;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace ContextMenuX.Controls.Interfaces
@@ -38,7 +39,12 @@ namespace ContextMenuX.Controls.Interfaces
         private void CopyGuid()
         {
             string guid = Item.Guid.ToString("B");
-            Clipboard.SetText(guid);
+            try { Clipboard.SetText(guid); }
+            catch(ExternalException error)
+            {
+                AppMessageBox.Show("无法将 GUID 复制到剪贴板。\r\n" + error.Message);
+                return;
+            }
             AppMessageBox.Show($"{AppString.Message.CopiedToClipboard}\n{guid}",
                 MessageBoxButtons.OK, MessageBoxIcon.Information);
         }

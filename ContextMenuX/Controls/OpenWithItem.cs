@@ -6,6 +6,7 @@ using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace ContextMenuX.Controls
@@ -42,7 +43,19 @@ namespace ContextMenuX.Controls
         private string ShellPath => RegistryEx.GetParentPath(RegPath);
         private string AppPath => RegistryEx.GetParentPath(RegistryEx.GetParentPath(ShellPath));
         private bool NameEquals => RegistryEx.GetKeyName(AppPath).Equals(Path.GetFileName(ItemFilePath), StringComparison.OrdinalIgnoreCase);
-        private Icon ItemIcon => Icon.ExtractAssociatedIcon(ItemFilePath);
+        private Icon ItemIcon
+        {
+            get
+            {
+                if(!File.Exists(ItemFilePath)) return null;
+                try { return Icon.ExtractAssociatedIcon(ItemFilePath); }
+                catch(Exception error) when(error is IOException or ArgumentException or UnauthorizedAccessException or ExternalException)
+                {
+                    Trace.WriteLine(error);
+                    return null;
+                }
+            }
+        }
 
         public string ItemText
         {
@@ -54,8 +67,14 @@ namespace ContextMenuX.Controls
                     name = Registry.GetValue(AppPath, "FriendlyAppName", null)?.ToString();
                     name = ResourceString.GetDirectString(name);
                 }
-                if(string.IsNullOrEmpty(name)) name = FileVersionInfo.GetVersionInfo(ItemFilePath).FileDescription;
+                if(string.IsNullOrEmpty(name) && File.Exists(ItemFilePath))
+                {
+                    try { name = FileVersionInfo.GetVersionInfo(ItemFilePath).FileDescription; }
+                    catch(Exception error) when(error is IOException or ArgumentException or UnauthorizedAccessException or ExternalException)
+                    { Trace.WriteLine(error); }
+                }
                 if(string.IsNullOrEmpty(name)) name = Path.GetFileName(ItemFilePath);
+                if(string.IsNullOrEmpty(name)) name = RegistryEx.GetKeyName(AppPath);
                 return name;
             }
             set => BeginTextEdit(out _)(value);
@@ -81,6 +100,7 @@ namespace ContextMenuX.Controls
         public RegistryTreeOperations.ValueEdit BeginCommandEdit() => RegistryEx.BeginValueEdit(RegPath, "");
         public void SaveCommand(string command, RegistryTreeOperations.ValueEdit edit)
         {
+            if(!File.Exists(ItemFilePath)) throw new IOException(AppString.Message.FileNotExists);
             if(!string.Equals(ObjectPath.ExtractFilePath(command), ItemFilePath, StringComparison.OrdinalIgnoreCase))
                 throw new IOException(AppString.Message.CannotChangePath);
             RegistryEx.SaveEdits(edit.TextChange(RegPath, command));
@@ -91,8 +111,9 @@ namespace ContextMenuX.Controls
             get => Registry.GetValue(AppPath, "NoOpenWith", null) == null;
             set
             {
-                if(value) RegistryEx.DeleteValue(AppPath, "NoOpenWith");
-                else RegistryEx.SetValue(AppPath, "NoOpenWith", "");
+                var edit = RegistryEx.BeginValueEdit(AppPath, "NoOpenWith");
+                if(value == (edit.Before == null)) return;
+                RegistryEx.SaveEdits(edit.Change(value ? null : "", edit.Before?.Kind ?? RegistryValueKind.String));
             }
         }
 
@@ -128,7 +149,13 @@ namespace ContextMenuX.Controls
             details.DropDownItems.AddRange(new ToolStripItem[] { TsiSearch, new ToolStripSeparator(),
                 TsiChangeCommand, TsiFileProperties, TsiFileLocation, TsiRegLocation, TsiRegExport });
 
-            ContextMenuStrip.Opening += (sender, e) => TsiChangeText.Enabled = this.NameEquals;
+            ContextMenuStrip.Opening += (sender, e) =>
+            {
+                bool fileExists = File.Exists(ItemFilePath);
+                TsiChangeText.Enabled = NameEquals;
+                TsiChangeCommand.Enabled = fileExists;
+                TsiFileLocation.Visible = fileExists;
+            };
         }
 
         public void DeleteMe()
