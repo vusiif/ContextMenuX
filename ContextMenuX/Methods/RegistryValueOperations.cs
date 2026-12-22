@@ -142,7 +142,7 @@ namespace ContextMenuX.Methods
                     if(throwOnMissing) throw new IOException("要删除的注册表项不存在。");
                     return null;
                 }
-                string physical = ResolveValuePath(logicalPath);
+                string physical = ResolveValuePath(logicalPath, name);
                 Value before;
                 string security;
                 bool existed;
@@ -182,20 +182,33 @@ namespace ContextMenuX.Methods
             }
         }
 
-        string ResolveValuePath(string path)
+        // A single value has a clear source even when both hives define the key: Windows reads the
+        // user value first. Edit the copy in effect; add new values and keys on the user side.
+        // Whole-tree operations still require one unambiguous source through ResolveSource.
+        string ResolveValuePath(string path, string name)
         {
             if(Parse(path).Hive != RegistryHive.ClassesRoot) return path;
             string ancestor = path;
             string suffix = "";
             while(true)
             {
-                if(Exists(ancestor)) return ResolveSource(ancestor) + suffix;
+                var (user, machine) = ClassesSources(Parse(ancestor).SubPath);
+                bool hasUser = Exists(user), hasMachine = Exists(machine);
+                if(hasUser && hasMachine)
+                    return (suffix.Length == 0 && !HasValue(user, name) && HasValue(machine, name) ? machine : user) + suffix;
+                if(hasUser || hasMachine) return (hasUser ? user : machine) + suffix;
                 int split = ancestor.LastIndexOf('\\');
                 if(split <= ancestor.IndexOf('\\'))
                     throw new InvalidOperationException("无法确认新 HKCR 项的物理来源，请使用明确的 HKCU 或 HKLM 路径。");
                 suffix = ancestor.Substring(split) + suffix;
                 ancestor = ancestor.Substring(0, split);
             }
+        }
+
+        bool HasValue(string path, string name)
+        {
+            using var key = Open(path);
+            return key != null && key.GetValueNames().Contains(name, StringComparer.OrdinalIgnoreCase);
         }
 
         protected virtual void WriteSingleValue(RegistryKey key, string name, Value value)

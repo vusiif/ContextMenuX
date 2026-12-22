@@ -112,7 +112,16 @@ namespace ContextMenuX.Controls
                 {
                     if(!SameLanguage(before, ReadInstalledLanguage(filePath))) return false;
                     FileOperations.CheckSafePath(temp);
-                    File.Move(temp, filePath, overwrite: before != null);
+                    if(before == null) File.Move(temp, filePath);
+                    else if(!before.Content.AsSpan().SequenceEqual(File.ReadAllBytes(temp)))
+                        // The installed copy may hold local wording. Keep it in the file history before replacing it.
+                        GuardedFiles.Run("Language.Update", new[] { filePath }, () =>
+                        {
+                            if(!SameLanguage(before, ReadInstalledLanguage(filePath)))
+                                throw new IOException("语言文件在备份期间已变化，未覆盖。");
+                            File.Move(temp, filePath, true);
+                        });
+                    else return true;
                     ownsTemp = false;
                 }
                 return true;

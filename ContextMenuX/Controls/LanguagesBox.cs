@@ -6,7 +6,6 @@ using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -362,23 +361,7 @@ namespace ContextMenuX.Controls
                     AutoSize = true
                 };
 
-                static TranslateForm()
-                {
-                    foreach(string section in AppString.DefLangReader.Sections)
-                    {
-                        var dic = new Dictionary<string, string>();
-                        foreach(string key in AppString.DefLangReader.GetSectionKeys(section))
-                        {
-                            dic.Add(key, string.Empty);
-                        }
-                        EditingDic.Add(section, dic);
-                    }
-                }
-
-                static readonly Dictionary<string, Dictionary<string, string>> EditingDic
-                    = new Dictionary<string, Dictionary<string, string>>();
-
-                static readonly IniWriter ReferentialWirter = new IniWriter();
+                static readonly TranslationDraft Draft = new TranslationDraft(AppString.DefLangReader);
 
                 private string Section => cmbSections.Text;
                 private string Key => cmbKeys.Text;
@@ -433,7 +416,7 @@ namespace ContextMenuX.Controls
                     this.MinimumSize = this.Size;
 
                     cmbSections.Items.AddRange(AppString.DefLangReader.Sections
-                        .Where(section => EditingDic[section].Count > 0).ToArray());
+                        .Where(Draft.HasKeys).ToArray());
                     cmbSections.SelectedIndexChanged += (sender, e) =>
                     {
                         cmbKeys.Items.Clear();
@@ -444,14 +427,12 @@ namespace ContextMenuX.Controls
                     {
                         if(cmbKeys.SelectedIndex < 0) return;
                         txtDefault.Text = AppString.DefLangReader.GetValue(Section, Key).Replace("\\r", "\r").Replace("\\n", "\n");
-                        txtOld.Text = ReferentialWirter.GetValue(Section, Key).Replace("\\r", "\r").Replace("\\n", "\n");
-                        txtNew.Text = EditingDic[Section][Key].Replace("\\r", "\r").Replace("\\n", "\n");
+                        ShowDraft();
                     };
                     if(cmbSections.Items.Count > 0) cmbSections.SelectedIndex = 0;
                     else txtNew.Enabled = btnBrowse.Enabled = btnSave.Enabled = false;
 
-                    txtOld.TextChanged += (sender, e) => { if(txtNew.Text == string.Empty) txtNew.Text = txtOld.Text; };
-                    txtNew.TextChanged += (sender, e) => EditingDic[Section][Key] = txtNew.Text.Replace("\n", "\\n").Replace("\r", "\\r");
+                    txtNew.TextChanged += (sender, e) => Draft.SetText(Section, Key, txtNew.Text.Replace("\n", "\\n").Replace("\r", "\\r"));
                     void TryEdit(Action edit)
                     {
                         try { edit(); }
@@ -461,6 +442,12 @@ namespace ContextMenuX.Controls
                     btnSave.Click += (sender, e) => TryEdit(Save);
                 }
 
+                private void ShowDraft()
+                {
+                    txtOld.Text = Draft.GetReference(Section, Key).Replace("\\r", "\r").Replace("\\n", "\n");
+                    txtNew.Text = Draft.GetText(Section, Key).Replace("\\r", "\r").Replace("\\n", "\n");
+                }
+
                 private void SelectFile()
                 {
                     using(OpenFileDialog dlg = new OpenFileDialog())
@@ -468,8 +455,8 @@ namespace ContextMenuX.Controls
                         dlg.InitialDirectory = AppConfig.LangsDir;
                         dlg.Filter = $"{AppString.SideBar.AppLanguage}|*.ini";
                         if(dlg.ShowDialog() != DialogResult.OK) return;
-                        ReferentialWirter.FilePath = dlg.FileName;
-                        txtOld.Text = ReferentialWirter.GetValue(Section, Key).Replace("\\r", "\r").Replace("\\n", "\n");
+                        Draft.LoadReference(new IniReader(dlg.FileName));
+                        ShowDraft();
                     }
                 }
 
@@ -477,7 +464,7 @@ namespace ContextMenuX.Controls
                 {
                     using(SaveFileDialog dlg = new SaveFileDialog())
                     {
-                        string language = EditingDic["General"]["Language"];
+                        string language = Draft.GetText("General", "Language");
                         int index = language.IndexOf(' ');
                         if(index > 0) language = language.Substring(0, index);
                         dlg.FileName = $"{ObjectPath.RemoveIllegalChars(language)}.ini";
@@ -485,18 +472,7 @@ namespace ContextMenuX.Controls
                         dlg.Filter = $"{AppString.SideBar.AppLanguage}|*.ini";
                         if(dlg.ShowDialog() != DialogResult.OK) return;
 
-                        string contents = string.Empty;
-                        foreach(string section in EditingDic.Keys)
-                        {
-                            contents += $"[{section}]" + "\r\n";
-                            foreach(string key in EditingDic[section].Keys)
-                            {
-                                string value = EditingDic[section][key];
-                                contents += $"{key} = {value}" + "\r\n";
-                            }
-                            contents += "\r\n";
-                        }
-                        File.WriteAllText(dlg.FileName, contents, Encoding.Unicode);
+                        Draft.Save(dlg.FileName);
                     }
                 }
             }

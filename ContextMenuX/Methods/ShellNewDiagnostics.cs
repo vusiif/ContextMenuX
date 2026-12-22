@@ -100,14 +100,16 @@ namespace ContextMenuX.Methods
                 || Exists(AlternateMenu(menuPath)) || !Exists(typePath + @"\shell\open\command"))
                 return new ShellNewName(report + "只允许为单独启用且具有打开命令的文件类型补全名称。");
 
-            // Read the effective association from the merged view. Only the target ProgID must
-            // have a single physical source. The extension may also have user-level overrides.
+            // Read the effective association from the merged view. Both names of the target ProgID
+            // must come from one physical source. The extension may also have user-level overrides.
             try
             {
                 var target = BeginValueEdit(typePath, "", true);
                 var label = BeginValueEdit(typePath, "FriendlyTypeName", true);
+                if(target.Physical != label.Physical)
+                    throw new InvalidOperationException("默认名称与 FriendlyTypeName 分属用户和机器注册，请先明确物理来源。");
                 if(!string.IsNullOrWhiteSpace(target.Text) || label.Data as string != friendly
-                    || original as string != target.Text || target.Physical != label.Physical)
+                    || original as string != target.Text)
                     throw new IOException("文件类型已变化，请刷新。");
                 string stamp = RegistrationStamp(menuPath);
                 string suggestion = ValidName(friendly) && label.Before.Kind == RegistryValueKind.String ? friendly : "";

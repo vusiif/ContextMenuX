@@ -128,6 +128,7 @@ namespace ContextMenuX.Controls
                 "WinX.Reorder" => "WinX：排序", "Shortcut.Command" => "快捷方式：命令", "Shortcut.Administrator" => "快捷方式：管理员标志",
                 "Directory.Delete" => "目录：删除", "Directory.Attributes" => "目录：显示/属性", "Directory.Move" => "目录：改名/移动",
                 "Directory.ReplaceDefault" => "目录：恢复默认", "Directory.CreateGroup" => "WinX：新建组",
+                "Language.Update" => "语言文件：下载更新", "Language.Translate" => "语言文件：翻译保存",
                 _ => operation ?? "未知"
             };
         }

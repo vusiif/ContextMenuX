@@ -1,5 +1,15 @@
 # ContextMenuX 问题清单与修复记录
 
+## 2026-12-22 复审新增问题
+
+以下三项已修复。
+
+| 问题 | 处理结果 | 仍需留意 |
+| --- | --- | --- |
+| HKCR 项同时有用户和机器注册时，所有单值编辑都报错 | 已有值写到当前生效的一侧，新值和新子项写到用户一侧。整棵树操作保持拒绝。见[单值修改](../security/REGISTRY_VALUE_OPERATIONS.md)。 | 删除用户值后，机器值会重新生效。 |
+| 翻译工具另存时清空没有浏览过的词条 | 选中文件时载入全部词条，保留已输入的内容。保存改为临时文件替换，覆盖前存入文件历史。 | 只写出内置词条表中的条目，不保留注释和多余词条。 |
+| 语言自动更新覆盖本地修改，并在每次启动时重复下载 | 替换前备份，跳过上游没有的文件，成功读取目录即记录检查日期。见[下载校验](../security/REPOSITORY_DOWNLOADS.md)。 | 改过的官方语言文件仍会被替换，可从历史恢复。 |
+
 ## 2026-12-15 全量代码审查与后续交接
 
 对应 [2026-12-15 全量代码审查报告](12_SWARM_CODE_REVIEW.md)。基线仍为本地提交 `afca129`（工作区含未提交源码、测试与文档改动，另含新增未跟踪的 `RegistryValueEdits.cs`、`ShellNewDiagnostics.cs`、`Publish-Portable.ps1` 及 4 个冒烟测试文件）。本轮通过 WSL2 调用 Windows 主机 `.NET 10.0.403` SDK 重建 `ContextMenuX.sln`（`--no-restore --no-incremental`）通过，保留既有 `SYSLIB0001`（`EncodingType.cs:20`）警告；未重新执行 `Invoke-Validation.ps1` 与便携包发布。

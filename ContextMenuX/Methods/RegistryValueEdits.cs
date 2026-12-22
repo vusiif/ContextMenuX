@@ -38,7 +38,7 @@ namespace ContextMenuX.Methods
         {
             path = Normalize(path);
             name = CheckValueName(name);
-            string physical = ResolveValuePath(path);
+            string physical = ResolveValuePath(path, name);
             using var key = Open(physical);
             if(key == null && requireKey) throw new IOException("注册表项已不存在，请刷新后重试。");
             return new ValueEdit(path, physical, name, key != null, ReadSingleValue(key, name));
@@ -68,7 +68,7 @@ namespace ContextMenuX.Methods
                     foreach(var (edit, after) in changes)
                     {
                         if(SameRegistryValue(edit.Before, after)) continue;
-                        if(!ResolveValuePath(edit.Path).Equals(edit.Physical, StringComparison.OrdinalIgnoreCase))
+                        if(!ResolveValuePath(edit.Path, edit.Name).Equals(edit.Physical, StringComparison.OrdinalIgnoreCase))
                             throw new IOException("编辑期间注册表来源已变化，请刷新后重试。");
                         bool exists = edit.KeyExisted || created.Contains(edit.Physical);
                         string file = ChangeValue(edit.Physical, edit.Name, after, after == null ? "DeleteValue" : "SetValue",

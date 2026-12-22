@@ -19,12 +19,93 @@ internal static class LanguageDownloadSmoke
     {
         string folder = Path.Combine(scratch, "language-download");
         Directory.CreateDirectory(folder);
-        try { TestDownloads(scratch, folder, check); }
+        FieldInfo backupDir = typeof(IniWriter).Assembly.GetType("ContextMenuX.Methods.AppConfig", true)!.GetField("BackupDir")!;
+        object? previousBackup = backupDir.GetValue(null);
+        string backups = Path.Combine(scratch, "language-backups");
+        backupDir.SetValue(null, backups);
+        try
+        {
+            TestDownloads(scratch, folder, check);
+            TestPeriodicUpdate(folder, Path.Combine(backups, "FileOperations"), check);
+            TestTranslation(folder, Path.Combine(backups, "FileOperations"), check);
+        }
         finally
         {
-            File.Delete(Path.Combine(folder, "en-US.ini"));
-            Directory.Delete(folder);
+            backupDir.SetValue(null, previousBackup);
+            if(Directory.Exists(backups)) Directory.Delete(backups, true);
+            Directory.Delete(folder, true);
         }
+    }
+
+    private static string[] Backups(string directory, string operation) => !Directory.Exists(directory) ? Array.Empty<string>()
+        : Directory.GetFiles(directory, "*.files.json").Where(file => FileOperations.Inspect(file).Operation == operation).ToArray();
+
+    private static void TestPeriodicUpdate(string folder, string backups, Action<bool, string> check)
+    {
+        foreach(string file in Directory.GetFiles(folder)) File.Delete(file);
+        string english = Path.Combine(folder, "en-US.ini"), custom = Path.Combine(folder, "my-own.ini");
+        const string edited = "[General]\nLanguage=Edited locally", own = "[General]\nLanguage=Mine";
+        File.WriteAllText(english, edited);
+        File.WriteAllText(custom, own);
+        byte[] bytes = Encoding.UTF8.GetBytes("[General]\nLanguage=English");
+        MethodInfo update = typeof(IniWriter).Assembly.GetType("ContextMenuX.Methods.Updater", true)!
+            .GetMethod("UpdateLanguagesAsync", BindingFlags.Static | BindingFlags.NonPublic)!;
+        (List<string> Updated, List<string> Failed, List<string> Skipped, bool CatalogRead) Update(byte[] body)
+        {
+            using var client = new HttpClient(new ResponseHandler(uri => uri.AbsolutePath.Contains("/contents/")
+                ? JsonResponse(new[] { new { name = "en-US.ini", type = "file", size = bytes.Length, sha = Id(bytes) } }) : Body(body)));
+            return ((Task<(List<string>, List<string>, List<string>, bool)>)update.Invoke(null, new object[] { folder, true, client })!)
+                .GetAwaiter().GetResult();
+        }
+
+        int before = Backups(backups, "Language.Update").Length;
+        var result = Update(bytes);
+        string[] saved = Backups(backups, "Language.Update");
+        check(result.Updated.SequenceEqual(new[] { "en-US.ini" }) && result.Failed.Count == 0 && result.CatalogRead
+            && result.Skipped.SequenceEqual(new[] { "my-own.ini" }) && File.ReadAllText(custom) == own,
+            "A language file without an upstream copy is skipped and does not fail the check");
+        check(saved.Length == before + 1 && new IniWriter(english).GetValue("General", "Language") == "English",
+            "Replacing an installed language creates one file snapshot");
+        DateTime modified = File.GetLastWriteTimeUtc(english);
+        Update(bytes);
+        check(Backups(backups, "Language.Update").Length == saved.Length && File.GetLastWriteTimeUtc(english) == modified,
+            "An unchanged language is neither rewritten nor snapshotted");
+        string latest = saved.OrderBy(file => file, StringComparer.Ordinal).Last();
+        new FileOperations(backups).Restore(latest);
+        check(File.ReadAllText(english) == edited, "File history restores the locally edited translation");
+        result = Update(bytes[..^1]);
+        check(result.CatalogRead && result.Failed.SequenceEqual(new[] { "en-US.ini" }) && File.ReadAllText(english) == edited,
+            "A failing download still completes the check and keeps the local file");
+    }
+
+    private static void TestTranslation(string folder, string backups, Action<bool, string> check)
+    {
+        Type type = typeof(IniWriter).Assembly.GetType("ContextMenuX.Methods.TranslationDraft", true)!;
+        object draft = Activator.CreateInstance(type, new IniReader(new StringBuilder(
+            "[General]\nLanguage=默认\n[Menu]\nEdit=编辑\nSave=保存\nTip=提示")))!;
+        object? Call(string method, params object[] args) => type.GetMethod(method)!.Invoke(draft, args);
+        IniReader Source(string text) => new(new StringBuilder(text));
+        string target = Path.Combine(folder, "translated.ini");
+        const string existing = "[General]\nLanguage=en-US English\n[Menu]\nEdit=Edit\nSave=Save\nTip=First\\r\\nSecond";
+        File.WriteAllText(target, existing);
+
+        Call("SetText", "Menu", "Edit", "Typed first");
+        Call("LoadReference", new IniReader(target));
+        Call("Save", target);
+        var saved = new IniReader(target);
+        check(saved.GetValue("Menu", "Save") == "Save" && saved.GetValue("Menu", "Tip") == "First\\r\\nSecond"
+            && saved.GetValue("General", "Language") == "en-US English",
+            "Saving a loaded translation keeps entries that were never viewed");
+        check(saved.GetValue("Menu", "Edit") == "Typed first" && (string?)Call("GetReference", "Menu", "Edit") == "Edit",
+            "Loading a translation does not replace text already entered");
+        string backup = Backups(backups, "Language.Translate").Single();
+        new FileOperations(backups).Restore(backup);
+        check(File.ReadAllText(target) == existing, "An overwritten translation can be restored from file history");
+        Call("SetText", "Menu", "Save", "");
+        Call("LoadReference", Source("[Menu]\nSave=Other\nTip=Other tip"));
+        check((string?)Call("GetText", "Menu", "Save") == "" && (string?)Call("GetText", "Menu", "Tip") == "Other tip",
+            "Switching files keeps cleared entries and refreshes untouched ones");
+        check(!Directory.EnumerateFiles(folder, "*.tmp").Any(), "Translation saves clean up temporary files");
     }
 
     private static void TestDownloads(string scratch, string folder, Action<bool, string> check)
@@ -84,9 +165,9 @@ internal static class LanguageDownloadSmoke
                 rawRequests++;
                 return Body(bytes);
             }));
-            var task = (Task<(List<string> Updated, List<string> Failed)>)update.Invoke(null, new object[] { folder, github, client })!;
+            var task = (Task<(List<string> Updated, List<string> Failed, List<string> Skipped, bool CatalogRead)>)update.Invoke(null, new object[] { folder, github, client })!;
             var result = task.GetAwaiter().GetResult();
-            check(result.Updated.Count == 0 && result.Failed.SequenceEqual(new[] { name }) && rawRequests == 0
+            check(result.Updated.Count == 0 && result.Failed.SequenceEqual(new[] { name }) && !result.CatalogRead && rawRequests == 0
                 && File.ReadAllText(target) == previous, "Catalog outage leaves installed languages untouched for either provider");
         }
         check(!Download(Entry(name, bytes), _ => Body(bytes[..^1])) && File.ReadAllText(target) == previous,

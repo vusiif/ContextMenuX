@@ -6,7 +6,7 @@
 
 `RegistryTreeOperations.SetValue/DeleteValue/RestoreValue/RestoreValueToNewKey` 负责写入、删除和恢复。`RegistryEx.SetValue/DeleteValue` 接入此服务；Controls 下原静态 `Registry.SetValue` 调用已迁移，包括 Shell 项名称/命令/图标/显示标志、打开方式、注册表规则、部分新建菜单/子菜单/GUID/UWP 项等。不是全部底层 RegistryKey 写入均已接入。
 
-1. 显式记录 32/64 位视图和物理路径。HKCR 已有项仅允许唯一的用户/机器来源；新子项沿唯一已有祖先来源解析。来源不明或双重注册拒绝修改，需明确 HKCU/HKLM；HKU/HKCC 沿用未验证写入拒绝策略。
+1. 显式记录 32/64 位视图和物理路径。HKCR 项只有一个来源时写入该来源，新子项沿已有祖先的来源解析。用户和机器同时注册同一项时，已有值写到当前生效的一侧（用户值优先），两侧都没有的新值和新子项写到用户一侧。删除用户值后，机器一侧的同名值会重新生效。整棵树的移动、复制和删除仍拒绝双重注册。来源不明时拒绝修改，需明确 HKCU/HKLM；HKU/HKCC 沿用未验证写入拒绝策略。
 2. 只备份这个值的原数据、类型与不存在状态，附带键是否已存在、Owner/Group/DACL 描述、计划写入结果和逻辑来源。不会为了单值编辑扫描或覆盖整棵树。
 3. 支持 String、ExpandString、DWord、QWord、Binary、None、MultiString；读取 ExpandString 不展开。未知原始类型和不能无损编码的 UTF-16 在修改前拒绝。
 4. 持久化 JSON、SHA256、Prepared 状态并回读校验后，重新核对当前值和键权限描述，再写入、Flush 和核对类型/数据。失败保存 Failed 状态、快照与现场，不盲目自动回滚。

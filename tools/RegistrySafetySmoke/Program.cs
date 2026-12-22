@@ -165,6 +165,7 @@ internal static class Program
             }
 
             ValueSafetySmoke.Run(Root, output, Check);
+            MergedSourceSmoke.Run(Root, output, Check);
             CreationSafetySmoke.Run(Root, output, Check);
             RegistrationSafetySmoke.Run(Root, output, Check);
             LegacyMenuSafetySmoke.Run(Root, output, Check);

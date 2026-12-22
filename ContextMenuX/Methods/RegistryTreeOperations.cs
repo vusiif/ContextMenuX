@@ -483,13 +483,16 @@ namespace ContextMenuX.Methods
         {
             var parsed = Parse(path);
             if(parsed.Hive != RegistryHive.ClassesRoot) return path;
-            string user = @"HKEY_CURRENT_USER\Software\Classes\" + parsed.SubPath;
-            string machine = @"HKEY_LOCAL_MACHINE\Software\Classes\" + parsed.SubPath;
+            var (user, machine) = ClassesSources(parsed.SubPath);
             bool hasUser = Exists(user), hasMachine = Exists(machine);
             if(hasUser && hasMachine) throw new InvalidOperationException("HKCR 同时存在用户和机器注册，未修改；请先明确物理来源。");
             if(!hasUser && !hasMachine) throw new IOException("源注册表项不存在。");
             return hasUser ? user : machine;
         }
+
+        /// <summary>The user and machine locations that Windows merges into one HKCR path.</summary>
+        protected virtual (string User, string Machine) ClassesSources(string subPath) =>
+            (@"HKEY_CURRENT_USER\Software\Classes\" + subPath, @"HKEY_LOCAL_MACHINE\Software\Classes\" + subPath);
 
         private bool Exists(string path) { using(var key = Open(path)) return key != null; }
         private RegistryKey Open(string path, bool writable = false)
